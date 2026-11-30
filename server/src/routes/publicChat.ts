@@ -44,7 +44,14 @@ Guidelines:
 - Never give stock tips, trade calls, or financial advice, and never claim unsupported brokers have auto-sync.`;
 
 function stripControlChars(value: string): string {
-  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
+  let out = '';
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127)) {
+      out += value[i];
+    }
+  }
+  return out.trim();
 }
 
 // POST /api/public-chat — rate-limited visitor assistant fallback
