@@ -39,9 +39,9 @@ export default {
         warning: 'rgb(var(--color-warning) / <alpha-value>)',
         info:    'rgb(var(--color-info) / <alpha-value>)',
         border: {
-          DEFAULT: 'rgba(var(--color-border-rgb), var(--border-alpha))',
-          hover:   'rgba(var(--color-border-rgb), var(--border-alpha-hover))',
-          strong:  'rgba(var(--color-border-rgb), var(--border-alpha-strong))',
+          DEFAULT: 'rgb(var(--color-border-rgb) / var(--border-alpha))',
+          hover:   'rgb(var(--color-border-rgb) / var(--border-alpha-hover))',
+          strong:  'rgb(var(--color-border-rgb) / var(--border-alpha-strong))',
         },
       },
       boxShadow: {
@@ -97,8 +97,8 @@ export default {
           to:   { backgroundPosition: '350% 50%, 350% 50%' },
         },
         'pulse-glow': {
-          '0%, 100%': { opacity: '1', boxShadow: '0 0 0 0 rgba(var(--color-success), 0.4)' },
-          '50%':      { opacity: '0.8', boxShadow: '0 0 0 6px rgba(var(--color-success), 0)' },
+          '0%, 100%': { opacity: '1', boxShadow: '0 0 0 0 rgb(var(--color-success) / 0.4)' },
+          '50%':      { opacity: '0.8', boxShadow: '0 0 0 6px rgb(var(--color-success) / 0)' },
         },
         'spin-slow': {
           from: { transform: 'rotate(0deg)' },
@@ -108,10 +108,6 @@ export default {
       transitionTimingFunction: {
         'spring': 'cubic-bezier(0.175, 0.885, 0.32, 1.275)',
         'smooth': 'cubic-bezier(0.16, 1, 0.3, 1)',
-      },
-      backgroundImage: {
-        'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',
-        'gradient-conic':  'conic-gradient(from 180deg at 50% 50%, var(--tw-gradient-stops))',
       },
     },
   },

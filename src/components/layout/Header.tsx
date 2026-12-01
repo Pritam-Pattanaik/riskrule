@@ -1,12 +1,14 @@
 import React, { useState, useCallback } from 'react';
 import { useLocation, Link } from 'react-router-dom';
-import { RefreshCw, ChevronRight, Menu, Search } from 'lucide-react';
+import { Bell, RefreshCw, ChevronRight, Menu, Search } from 'lucide-react';
 import { useUIStore } from '../../stores/uiStore';
 import { useBrokerStore } from '../../stores/brokerStore';
 import { useTradeStore } from '../../stores/tradeStore';
 import { cn } from '../../lib/cn';
 import { Button } from '../ui/Button';
 import { CMD_KEY } from '../../lib/osUtils';
+import { useNotificationStore } from '../../stores/notificationStore';
+import { getBrokerProvider } from '../../lib/brokers/brokerRegistry';
 
 function relativeTime(date: Date): string {
   const diff = Math.floor((Date.now() - date.getTime()) / 1000);
@@ -20,8 +22,11 @@ function relativeTime(date: Date): string {
 export default function Header({ onSearch }: { onSearch?: () => void }) {
   const location = useLocation();
   const { setSidebarOpen } = useUIStore();
-  const { connections, syncConnection } = useBrokerStore();
+  const connections = useBrokerStore(state => state.connections);
+  const syncConnection = useBrokerStore(state => state.syncConnection);
   const fetchTrades = useTradeStore(s => s.fetchTrades);
+  const setPanelOpen = useNotificationStore(state => state.setPanelOpen);
+  const unread = useNotificationStore(state => state.notifications.some(item => !item.isRead));
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastManualSync, setLastManualSync] = useState<Date | null>(null);
@@ -42,7 +47,7 @@ export default function Header({ onSearch }: { onSearch?: () => void }) {
 
   const handleSync = useCallback(async () => {
     if (isSyncing) return;
-    const active = connections.filter(c => c.isActive);
+    const active = connections.filter(c => c.isActive && getBrokerProvider(c.broker)?.syncStatus === 'ACTIVE');
     if (!active.length) return;
     setIsSyncing(true);
     try {
@@ -54,25 +59,30 @@ export default function Header({ onSearch }: { onSearch?: () => void }) {
     }
   }, [isSyncing, connections, syncConnection, fetchTrades]);
 
-  const activeConnections = connections.filter(c => c.isActive).length;
+  const hasSyncableConnection = connections.some(c => c.isActive && getBrokerProvider(c.broker)?.syncStatus === 'ACTIVE');
 
   return (
     <>
-      <header className="flex h-12 w-full shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-4 sm:px-6">
+      <header className="flex h-14 min-w-0 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3 sm:px-6">
 
         {/* Left — Mobile menu + Breadcrumbs */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <Button variant="ghost" size="icon-sm" className="lg:hidden" onClick={() => setSidebarOpen(true)} aria-label="Open sidebar">
             <Menu className="h-4 w-4" />
           </Button>
-          <nav className="flex items-center gap-2 text-xs text-secondary" aria-label="Breadcrumb">
-            <Link to="/app" className="rounded transition-colors hover:text-accent">Workspace</Link><ChevronRight size={13} />
-            <span className="font-medium text-primary">{section}</span>
+          <nav className="flex min-w-0 items-center gap-2 text-xs text-secondary" aria-label="Breadcrumb">
+            <Link to="/app" className="hidden rounded transition-colors hover:text-accent sm:inline">Workspace</Link><ChevronRight className="hidden sm:block" size={13} aria-hidden="true" />
+            <span className="truncate font-medium text-primary">{section}</span>
           </nav>
         </div>
 
         {/* Right — search and sync status */}
         <div className="flex items-center gap-2 shrink-0 ml-auto">
+          <button type="button" aria-label={unread ? 'Notifications, unread alerts' : 'Notifications'} data-notification-trigger onClick={() => setPanelOpen(true)}
+            className="relative flex h-10 w-9 items-center justify-center rounded-lg text-secondary hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent lg:hidden">
+            <Bell size={18} aria-hidden="true" />
+            {unread && <span aria-hidden="true" className="absolute right-2 top-2 h-2 w-2 rounded-full border border-surface bg-accent" />}
+          </button>
           {onSearch && (
             <button
               onClick={onSearch}
@@ -84,9 +94,9 @@ export default function Header({ onSearch }: { onSearch?: () => void }) {
               <kbd className="hidden rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] sm:inline">{CMD_KEY} K</kbd>
             </button>
           )}
-          {activeConnections > 0 && (
+          {hasSyncableConnection && (
             <div className="flex items-center gap-2">
-              <span className="text-[11px] font-semibold text-muted">
+              <span className="hidden text-xs tabular-nums text-secondary sm:inline">
                 {latestSyncedAt ? `Synced ${relativeTime(latestSyncedAt)}` : 'Not synced'}
               </span>
               <button

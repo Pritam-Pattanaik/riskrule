@@ -3,8 +3,8 @@ const previewImage = `${siteUrl}/og-image.png`;
 
 export const publicPages = {
   '/': {
-    title: 'RiskRule | Real-Time Trading Psychology & Discipline Coach',
-    description: 'Master your trading psychology in real time. RiskRule tracks your behavior, emotions, and discipline live—coaching you before one bad habit ruins your day.',
+    title: 'Trading Journal for Active Traders | RiskRule',
+    description: 'Import trades or log them by hand, see net P&L after charges, and review setups and risk limits. Start a free RiskRule trading journal.',
   },
   '/workspace': {
     title: 'Trading Journal Workspace | RiskRule',

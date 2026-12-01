@@ -8,32 +8,32 @@ const people = [
   {
     icon: Zap,
     who: 'Intraday options traders',
-    pain: 'One bad hour can erase the week.',
-    body: 'See the trades you took after your daily limit, the hours that cost you most and every size jump after a loss.',
+    outcome: 'Find the hours worth reviewing',
+    body: 'Compare net P&L by trading window and review the trades you took after reaching your daily loss limit.',
     to: '/features',
     cta: 'See the rules and review',
   },
   {
     icon: Trophy,
-    who: 'Funded-account traders',
-    pain: 'One breach can end the account.',
-    body: 'Enter your firm’s daily loss and trade-count limits, then review each session against them before the firm does.',
+    who: 'Funded traders',
+    outcome: 'Review sessions against firm limits',
+    body: 'Record the daily loss and trade count limits you work under, then compare your journal with those thresholds.',
     to: '/prop-traders',
     cta: 'For funded traders',
   },
   {
     icon: Bitcoin,
     who: 'Crypto derivatives traders',
-    pain: 'A market that never closes needs rules that do.',
-    body: 'Import fills from Delta Exchange and hold your sessions to the same limits as your equity trades.',
+    outcome: 'Give each session a time window',
+    body: 'Import fills from Delta Exchange and review them against the trading hours you planned.',
     to: '/features#journal',
     cta: 'How imports work',
   },
   {
     icon: CalendarRange,
     who: 'Swing and positional traders',
-    pain: 'Fewer trades, bigger consequences.',
-    body: 'Tag the setup behind every position, compare setups by expectancy and keep the plan in your journal next to the result.',
+    outcome: 'Keep the trade thesis beside the result',
+    body: 'Tag each position by setup, keep your entry thesis in the journal, and compare expectancy across setups.',
     to: '/workspace',
     cta: 'See the workspace',
   },
@@ -41,7 +41,7 @@ const people = [
 
 export default function WhoItsForSection() {
   return (
-    <Section id="who" title="Built for the way you trade" lead="Pick the one that sounds like your week.">
+    <Section id="who" title="Make the review fit the way you trade" align="center">
       <ul className="grid gap-5 sm:grid-cols-2">
         {people.map((p, i) => (
           <li key={p.who}>
@@ -58,7 +58,7 @@ export default function WhoItsForSection() {
               </div>
               <div>
                 <p className="text-[13px] font-medium text-tertiary">{p.who}</p>
-                <h3 className="mt-1 font-display text-[24px] font-semibold leading-tight tracking-tight text-primary">{p.pain}</h3>
+                <h3 className="mt-1 text-balance font-display text-2xl font-semibold tracking-tight text-primary">{p.outcome}</h3>
                 <p className="mt-3 text-[15px] leading-6 text-secondary">{p.body}</p>
               </div>
               <span className="mt-auto text-[14px] font-semibold text-accent">{p.cta}</span>

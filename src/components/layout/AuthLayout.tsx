@@ -1,9 +1,7 @@
 import React from 'react';
-import { Link, useLocation } from 'react-router-dom';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import { Link } from 'react-router-dom';
 import { ArrowLeft, Gauge, LineChart, MessageSquareText } from 'lucide-react';
 import { Logo } from '../ui/Logo';
-import { cn } from '../../lib/cn';
 import dhan from '../../assets/brokers/dhan.svg';
 import angelone from '../../assets/brokers/angelone.svg';
 import delta from '../../assets/brokers/delta_exchange_mark.svg';
@@ -16,8 +14,8 @@ interface AuthLayoutProps {
 
 const points = [
   { icon: LineChart, text: 'Imports your trades from Dhan, Angel One and Delta Exchange' },
-  { icon: Gauge, text: 'Checks every session against the daily loss limit you set' },
-  { icon: MessageSquareText, text: 'Lunar AI reviews the trades that broke your rules' },
+  { icon: Gauge, text: 'Compare realized P&L and trade count with your daily limits' },
+  { icon: MessageSquareText, text: 'Review position sizing and rule adherence with Lunar AI' },
 ];
 
 /** A small static session: the line crosses the limit once. Decorative, so it is hidden from assistive tech. */
@@ -29,8 +27,8 @@ function MiniSession() {
       <line x1="8" x2="292" y1="70" y2="70" stroke="rgb(248 250 252 / 0.25)" />
       <line x1="8" x2="292" y1="134" y2="134" stroke="#EF4444" strokeOpacity="0.7" strokeDasharray="4 4" />
       <rect x="210" y="12" width="82" height="166" fill="#EF4444" fillOpacity="0.07" />
-      <path d={d} pathLength={1} className="draw-line" fill="none" stroke="#22C55E" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="210" cy="134" r="5" fill="#EF4444" stroke="#0F172A" strokeWidth="2" className="fill-in" />
+      <path d={d} fill="none" stroke="#F87171" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="210" cy="134" r="5" fill="#EF4444" stroke="#0F172A" strokeWidth="2" />
       <text x="12" y="62" fontSize="9" fill="#CBD5E1" fontFamily="DM Mono, monospace">₹0</text>
       <text x="12" y="127" fontSize="9" fill="#F87171" fontFamily="DM Mono, monospace">limit</text>
     </svg>
@@ -38,25 +36,18 @@ function MiniSession() {
 }
 
 export default function AuthLayout({ children, title, subtitle }: AuthLayoutProps) {
-  const location = useLocation();
-  const shouldReduceMotion = useReducedMotion();
-
   return (
-    <div className="landing flex h-screen w-full overflow-hidden bg-canvas font-sans text-primary">
+    <div className="landing flex min-h-dvh w-full bg-canvas font-sans text-primary">
 
       {/* Left: what you get */}
-      <aside className="ink relative hidden h-full w-[46%] max-w-[600px] shrink-0 flex-col justify-between overflow-hidden p-12 lg:flex xl:p-14">
-        <div className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-[var(--brand-green)]/20 blur-[110px]" aria-hidden="true" />
-        <div className="hero-backdrop pointer-events-none absolute inset-0 opacity-60" aria-hidden="true" />
+      <aside className="ink hidden w-[42%] max-w-[600px] shrink-0 flex-col justify-between gap-8 p-10 lg:flex xl:p-12">
 
         <Link to="/" className="relative w-fit rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-green)]" aria-label="RiskRule home">
           <Logo variant="full" size="lg" className="[&>span]:!text-white" />
         </Link>
 
         <div className="relative my-auto py-10">
-          <h1 className="max-w-md font-display text-[40px] font-bold leading-[1.05] tracking-[-0.035em] text-white xl:text-[46px]" style={{ textWrap: 'balance' }}>
-            Know exactly where the day went wrong.
-          </h1>
+          <p className="max-w-md text-balance font-display text-4xl font-semibold leading-tight text-white xl:text-5xl">Review the session behind the numbers</p>
 
           <ul className="mt-9 flex max-w-md flex-col gap-4">
             {points.map(({ icon: Icon, text }) => (
@@ -69,7 +60,7 @@ export default function AuthLayout({ children, title, subtitle }: AuthLayoutProp
             ))}
           </ul>
 
-          <div className="mt-10 max-w-sm rounded-2xl border border-white/10 bg-white/[0.04] p-5 backdrop-blur">
+          <div className="mt-8 max-w-sm rounded-xl border border-white/15 bg-white/[0.04] p-4">
             <div className="mb-2 flex items-center justify-between text-[12px] text-slate-400">
               <span>Daily loss limit ₹2,000</span>
               <span>Sample session</span>
@@ -87,7 +78,7 @@ export default function AuthLayout({ children, title, subtitle }: AuthLayoutProp
       </aside>
 
       {/* Right: the form */}
-      <main className="relative flex h-full flex-1 flex-col overflow-y-auto bg-canvas px-5 py-6 sm:px-10">
+      <main className="flex min-w-0 flex-1 flex-col bg-canvas px-5 py-6 sm:px-10">
         <div className="flex w-full shrink-0 items-center justify-between">
           <Link to="/" className="rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent lg:hidden" aria-label="RiskRule home">
             <Logo variant="full" size="md" />
@@ -102,29 +93,19 @@ export default function AuthLayout({ children, title, subtitle }: AuthLayoutProp
         </div>
 
         <div className="mx-auto my-auto w-full max-w-[420px] py-8">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={location.pathname}
-              initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
-              transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-            >
-              <div className="mb-8">
-                <h2 className="font-display text-[32px] font-bold leading-[1.1] tracking-[-0.03em] text-primary">{title}</h2>
-                <p className="mt-2 text-[15px] leading-6 text-secondary">{subtitle}</p>
-              </div>
+          <div className="mb-8">
+            <h1 className="font-display text-3xl font-semibold leading-tight text-primary">{title}</h1>
+            <p className="mt-2 text-[15px] leading-6 text-secondary">{subtitle}</p>
+          </div>
 
-              {children}
+          {children}
 
-              <p className={cn('mt-10 border-t border-primary/10 pt-5 text-[12.5px] leading-5 text-tertiary')}>
-                By continuing you agree to the{' '}
-                <Link to="/terms" target="_blank" rel="noopener noreferrer" className="font-medium text-accent ">Terms</Link>
-                {' '}and{' '}
-                <Link to="/privacy" target="_blank" rel="noopener noreferrer" className="font-medium text-accent ">Privacy Policy</Link>.
-              </p>
-            </motion.div>
-          </AnimatePresence>
+          <p className="mt-8 border-t border-border pt-4 text-xs leading-5 text-secondary">
+            By continuing you agree to the{' '}
+            <Link to="/terms" target="_blank" rel="noopener noreferrer" className="font-medium text-accent">Terms</Link>
+            {' '}and{' '}
+            <Link to="/privacy" target="_blank" rel="noopener noreferrer" className="font-medium text-accent">Privacy Policy</Link>.
+          </p>
         </div>
       </main>
     </div>

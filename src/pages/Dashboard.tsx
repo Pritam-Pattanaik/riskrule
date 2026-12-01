@@ -18,7 +18,7 @@ import SessionRisk from '../components/dashboard/SessionRisk';
 
 const PnLCurve = lazy(() => import('../components/dashboard/PnLCurve'));
 const TradeFormModal = lazy(() => import('../components/trade/TradeFormModal'));
-const panel = 'min-w-0 rounded-xl border border-primary/10 bg-surface p-5 sm:p-6';
+const panel = 'desk-panel min-w-0';
 const link = 'inline-flex items-center gap-1 text-sm font-medium text-accent hover:underline';
 const heading = 'text-base font-semibold text-primary';
 
@@ -44,6 +44,7 @@ export default function Dashboard() {
   const allClosed = accountTrades.filter(t => t.status !== 'OPEN');
   const todayClosed = allClosed.filter(t => inPeriod(tradeDate(t), today));
   const stats = computeStats(closed);
+  const charges = closed.reduce((sum, trade) => sum + trade.charges, 0);
   const scored = filtered.filter(t => t.disciplineScore != null);
   const wins = closed.filter(t => t.status === 'WIN').length;
   const streak = computeCurrentStreak(closed.map(t => ({ ...t, date: tradeDate(t) })));
@@ -61,7 +62,8 @@ export default function Dashboard() {
     <main className="flex w-full flex-col gap-5 text-primary">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div><p className="mb-2 flex items-center gap-2 text-sm text-secondary"><CalendarDays size={15} />{dateLabel}</p>
-          <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Trading dashboard</h1></div>
+          <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Trading dashboard</h1>
+          <p className="desk-description">Review realized results, session limits, and execution habits.</p></div>
         <div className="flex flex-wrap gap-2">
           <Link to="/app/settings?tab=brokers" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-primary/15 bg-surface px-3 text-sm font-medium hover:bg-surface-1"><Unplug size={16} />Brokers</Link>
           <button onClick={() => setFormOpen(true)} disabled={waiting} className="desk-primary inline-flex min-h-10 items-center gap-2 rounded-lg px-4 text-sm font-semibold disabled:opacity-50"><Plus size={17} />Log trade</button>
@@ -74,18 +76,29 @@ export default function Dashboard() {
       </div>}
       {waiting ? <div role="status" aria-label="Loading dashboard"><Skeleton className="h-72 w-full rounded-xl" /></div> : (!error || hasTrades) && <>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-primary/10 pt-4">
-          <h2 className="text-lg font-semibold">Performance overview</h2>
+          <h2 className="text-lg font-semibold">Performance review</h2>
           <div role="group" aria-label="Performance period" className="flex max-w-full flex-wrap gap-1 rounded-lg border border-primary/10 bg-surface p-1">
             {Object.entries(periods).map(([key, label]) => <button key={key} aria-pressed={period === key} onClick={() => setPeriod(key)}
               className={'min-h-8 rounded-md px-2.5 text-xs font-medium sm:px-3 ' + (period === key ? 'bg-primary text-inverse' : 'text-secondary hover:bg-surface-1')}>{label}</button>)}
           </div>
         </div>
 
+        <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-[rgb(var(--color-border-rgb)/0.12)] sm:grid-cols-4">
+          {[
+            { label: 'Net P&L', value: closed.length ? `${stats.totalPnl > 0 ? '+' : ''}${formatCurrency(stats.totalPnl)}` : '—', loss: stats.totalPnl < 0 },
+            { label: 'Charges', value: closed.length ? formatCurrency(charges) : '—' },
+            { label: 'Closed trades', value: closed.length },
+            { label: 'Win rate', value: closed.length ? formatPercent(stats.winRate) : '—' },
+          ].map(metric => <div className="min-w-0 bg-surface p-3 sm:p-4" key={metric.label}>
+            <dt className="text-xs text-secondary">{metric.label}</dt>
+            <dd className={'mt-1 break-words text-xl font-semibold tabular-nums ' + (metric.loss ? 'text-danger' : 'text-primary')}>{metric.value}</dd>
+          </div>)}
+        </dl>
+
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1.8fr)_minmax(280px,1fr)]">
           <section className={panel} aria-labelledby="pnl-title">
-            <div className="flex items-start justify-between gap-3">
-              <div><h3 id="pnl-title" className="text-sm font-medium text-secondary">Cumulative net P&amp;L</h3>
-                <p className={'mt-1 text-3xl font-semibold tabular-nums sm:text-4xl ' + (stats.totalPnl < 0 ? 'text-danger' : 'text-primary')}>{stats.totalPnl > 0 ? '+' : ''}{formatCurrency(stats.totalPnl)}</p></div>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <h3 id="pnl-title" className="text-base font-semibold">Cumulative net P&amp;L</h3>
               <Link to="/app/analytics" className={link}>Analytics <ArrowUpRight size={15} /></Link>
             </div>
             {closed.length ? <div className="mt-4 h-48 sm:h-56"><ErrorBoundary><Suspense fallback={<Skeleton className="h-full w-full" />}><PnLCurve data={computeCumulativePnl(closed)} /></Suspense></ErrorBoundary></div>
@@ -95,10 +108,7 @@ export default function Dashboard() {
                 {!hasTrades ? <p className="max-w-xs text-xs leading-5 text-secondary">Log a completed trade or connect a broker to see your net P&amp;L after charges.</p>
                   : period !== 'all' && <button className={link} onClick={() => setPeriod('all')}>View all time <ArrowRight size={14} /></button>}
               </div>}
-            <dl className="mt-4 grid grid-cols-3 gap-2 border-t border-primary/10 pt-4">
-              {[['Closed trades', String(closed.length)], ['Win rate', closed.length ? formatPercent(stats.winRate) : '—'], ['Avg win / loss', wins && closed.some(t => t.status === 'LOSS') ? stats.avgRR.toFixed(2) + '×' : '—']].map(([label, value]) =>
-                <div key={label}><dt className="text-xs text-secondary">{label}</dt><dd className="mt-1 text-lg font-semibold tabular-nums">{value}</dd></div>)}
-            </dl>
+            <p className="mt-4 border-t border-border pt-3 text-sm text-secondary">Average win / loss <span className="ml-2 font-medium tabular-nums text-primary">{wins && closed.some(t => t.status === 'LOSS') ? stats.avgRR.toFixed(2) + '×' : '—'}</span></p>
           </section>
           <SessionRisk userId={userId!} opened={accountTrades.filter(t => inPeriod(t.date, today)).length} net={todayClosed.reduce((sum, t) => sum + t.netPnl, 0)} />
           <section className={panel}><div className="mb-2 flex items-baseline justify-between gap-2"><h2 className={heading}>Recent trades</h2><Link className={link} to={ledger}>View trades <ArrowRight size={15} /></Link></div>
