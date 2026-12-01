@@ -397,7 +397,7 @@ router.post('/sync/:broker', authenticate, async (req: AuthRequest, res: Respons
       title:  'Trade Sync Completed',
       description: `Synced ${total} trade${total !== 1 ? 's' : ''} from ${broker.toUpperCase()}.`,
       category: 'Trading', priority: 'Success',
-      actionLabel: 'View Trades', actionUrl: '/app/journal',
+      actionLabel: 'View trades', actionUrl: '/app/trades',
     });
 
     res.json({ success: true, count: total });

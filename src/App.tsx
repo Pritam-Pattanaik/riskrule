@@ -18,6 +18,10 @@ import { useMarketQuoteStore } from './stores/marketQuoteStore';
 import { useSystemNotifications } from './hooks/useSystemNotifications';
 import { cn } from './lib/cn';
 import { SYSTEM_COLOR_QUERY } from './lib/workspaceAppearance';
+import { BrokerOnboarding } from './components/settings/brokers/BrokerOnboarding';
+import { useAuthStore } from './stores/authStore';
+import { useNotificationStore } from './stores/notificationStore';
+import { NotificationBanner, NotificationPanel } from './components/notifications';
 
 const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : React.useLayoutEffect;
 
@@ -65,6 +69,9 @@ const SystemHealth = React.lazy(() => import('./pages/SystemHealth'));
 
 function MainLayout() {
   const [searchOpen, setSearchOpen] = React.useState(false);
+  const userId = useAuthStore(state => state.user?.id);
+  const traderId = useAuthStore(state => state.user?.role === 'USER' ? state.user.id : null);
+  const startNotifications = useNotificationStore(state => state.startSession);
   const desktopSidebarExpanded = useUIStore(state => state.desktopSidebarExpanded);
   const initSSE = useMarketQuoteStore(s => s.initSSE);
 
@@ -76,22 +83,26 @@ function MainLayout() {
 
   // Initialize system (OS) notifications — registers callback on notification store
   useSystemNotifications();
+  useEffect(() => userId ? startNotifications(userId) : undefined, [userId, startNotifications]);
   return (
     <div className="trading-desk h-dvh w-full overflow-hidden bg-canvas text-primary">
       <div className="relative h-full w-full flex">
         {/* Absolute Positioning for the Sidebar */}
         <Sidebar onSearch={() => setSearchOpen(true)} />
+        <NotificationPanel />
+        <NotificationBanner />
         <CommandPalette open={searchOpen} setOpen={setSearchOpen} />
 
         {/* Main Content Area */}
         <div 
           className={cn(
-            "flex flex-col flex-1 h-full overflow-hidden transition-[margin] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] w-full",
+            "flex min-w-0 flex-1 flex-col overflow-hidden motion-safe:transition-[margin] motion-safe:duration-200",
             desktopSidebarExpanded ? "lg:ml-[240px]" : "lg:ml-[68px]"
           )}
         >
           {/* Navigation Header */}
           <Header onSearch={() => setSearchOpen(true)} />
+          {traderId && <BrokerOnboarding key={traderId} userId={traderId} />}
 
           {/* Scrollable Page Wrapper */}
           <PageWrapper>

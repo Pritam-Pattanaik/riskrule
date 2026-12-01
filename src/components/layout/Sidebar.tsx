@@ -9,7 +9,6 @@ import {
 import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useNotificationStore } from '../../stores/notificationStore';
-import { NotificationPanel } from '../notifications';
 import { cn } from '../../lib/cn';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import UserProfileDropdown from './UserProfileDropdown';
@@ -83,8 +82,8 @@ function SidebarBody({ expanded, onSearch, onNavigate, onClose, mobile }: {
 }) {
   const location = useLocation();
   const { profile } = useAuthStore();
-  const { notifications, setPanelOpen } = useNotificationStore();
-  const unreadCount = notifications.filter(n => !n.isRead).length;
+  const unreadCount = useNotificationStore(state => state.notifications.filter(item => !item.isRead).length);
+  const setPanelOpen = useNotificationStore(state => state.setPanelOpen);
 
   const navGroups: NavGroup[] = React.useMemo(() => {
     if (profile?.role === 'SUPER_ADMIN') {
@@ -275,8 +274,6 @@ function SidebarBody({ expanded, onSearch, onNavigate, onClose, mobile }: {
 
 export default function Sidebar({ onSearch }: { onSearch: () => void }) {
   const location = useLocation();
-  const { profile } = useAuthStore();
-  const { fetchNotifications, initializeSSE } = useNotificationStore();
   const { sidebarOpen, setSidebarOpen, desktopSidebarExpanded, toggleDesktopSidebar } = useUIStore();
 
   // Close the mobile drawer when the route changes
@@ -291,13 +288,6 @@ export default function Sidebar({ onSearch }: { onSearch: () => void }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [sidebarOpen, setSidebarOpen]);
-
-  useEffect(() => {
-    if (profile) {
-      fetchNotifications();
-      initializeSSE();
-    }
-  }, [profile, fetchNotifications, initializeSSE]);
 
   return (
     <>
@@ -350,7 +340,6 @@ export default function Sidebar({ onSearch }: { onSearch: () => void }) {
           )}
         </AnimatePresence>
       </Tooltip.Provider>
-      <NotificationPanel />
     </>
   );
 }

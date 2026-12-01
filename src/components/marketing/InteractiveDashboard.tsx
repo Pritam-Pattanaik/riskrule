@@ -10,8 +10,8 @@ const equityData = [
   { date: 'Oct 02', pnl: 12400, rr: '2.1R', note: 'Disciplined NIFTY breakout entry' },
   { date: 'Oct 16', pnl: 28600, rr: '1.8R', note: 'Scaled out at targeted resistance' },
   { date: 'Oct 31', pnl: 42100, rr: '3.0R', note: 'A+ BANKNIFTY reversal setup' },
-  { date: 'Nov 14', pnl: 61350, rr: '2.4R', note: 'Coach flagged a revenge entry and the trade was skipped' },
-  { date: 'Nov 28', pnl: 84250, rr: '2.8R', note: 'Risk rules kept, all targets met' },
+  { date: 'Nov 14', pnl: 61350, rr: '2.4R', note: 'Revisited the reason for entering after a loss' },
+  { date: 'Nov 28', pnl: 84250, rr: '2.8R', note: 'Finished the session inside the planned risk limits' },
 ];
 
 const journal = [
@@ -43,7 +43,13 @@ const tabs: { id: TabType; label: string }[] = [
   { id: 'coach', label: 'AI coach' },
 ];
 
-export default function InteractiveDashboard({ showLink = true }: { showLink?: boolean }) {
+export default function InteractiveDashboard({
+  showLink = true,
+  align,
+}: {
+  showLink?: boolean;
+  align?: 'left' | 'center';
+}) {
   const [activeTab, setActiveTab] = useState<TabType>('equity');
   const [selected, setSelected] = useState(4);
   const plot = useRef<HTMLDivElement>(null);
@@ -63,8 +69,9 @@ export default function InteractiveDashboard({ showLink = true }: { showLink?: b
   return (
     <Section
       id="workspace"
-      title="Your whole day in one workspace"
-      lead="Switch between the equity curve, the trade journal and the coach’s notes. Everything shown here is sample data."
+      title="See how a session review fits together"
+      lead="Explore a sample equity curve, journal, and Lunar AI review before adding your own trades."
+      align={align}
     >
       <div className="ink relative overflow-hidden rounded-3xl border ink-line shadow-raised">
         <div className="pointer-events-none absolute -top-24 left-0 h-64 w-[30rem] rounded-full bg-[var(--brand-green)]/15 blur-[110px]" aria-hidden="true" />

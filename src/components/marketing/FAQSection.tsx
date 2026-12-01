@@ -7,27 +7,35 @@ import { cn } from '../../lib/cn';
 const faqs = [
   {
     q: 'Which brokers can I connect to RiskRule?',
-    a: 'Connect Dhan, Angel One, or Delta Exchange—or enter trades manually. Charges and net P&L are calculated automatically.',
+    a: 'RiskRule supports trade imports from Dhan, Angel One, and Delta Exchange.',
+  },
+  {
+    q: 'Can I start without connecting a broker?',
+    a: 'Yes. Add trades by hand to start your journal, then connect a supported broker when you’re ready.',
+  },
+  {
+    q: 'Where can I see P&L after charges?',
+    a: 'Open the trade ledger to see charges and net P&L alongside the entry and exit for each closed trade.',
   },
   {
     q: 'How does RiskRule track my daily loss limit?',
-    a: 'Set your daily loss cap in your discipline rules. RiskRule monitors your session live, alerts you the moment you cross your limit, and flags any trades taken afterward.',
+    a: 'Enter a daily loss limit under Trading rules. The dashboard compares it with realized P&L from the trades in your journal.',
   },
   {
-    q: 'Can I use RiskRule without connecting a broker?',
-    a: 'Yes. Enter trades manually to track net P&L, behavioral leaks, discipline rules, and your daily Discipline Score.',
+    q: 'Can RiskRule place orders for me?',
+    a: 'Broker connections bring trade history into your journal. Order placement stays in your broker’s trading platform.',
   },
   {
-    q: 'What can I track in RiskRule?',
-    a: 'You can track behavioral leaks like revenge trading, oversizing, overtrading, and tilt hours alongside your emotions, Discipline Score, charges, and net P&L.',
+    q: 'What does Lunar AI use in a review?',
+    a: 'Lunar AI can use your recorded trades, journal notes, and trading rules to help you examine a decision or pattern you ask about.',
   },
   {
-    q: 'How is the AI coach different from a trading bot?',
-    a: 'Lunar AI never places trades for you. It watches your behavior in real time, alerts you when emotions take over, and reviews every session with you.',
+    q: 'Is the trading session on this page real?',
+    a: 'The session replay, workspace, and Lunar AI examples use sample trades so you can explore a review before adding your own.',
   },
   {
-    q: 'Can I cancel my subscription without losing my history?',
-    a: 'Yes. Cancel from the billing section of your settings with one click and no termination fee. You keep read access to your exported ledgers and journals.',
+    q: 'Do I need a card to start?',
+    a: 'No card is required for Starter. Pick a paid plan when you want a higher Lunar AI chat allowance.',
   },
 ];
 
@@ -36,28 +44,23 @@ export default function FAQSection() {
 
   return (
     <section id="faq" className="scroll-mt-20 py-16 sm:py-24" aria-label="Frequently asked questions">
-      <div className={cn(container, 'grid gap-12 lg:grid-cols-12 lg:gap-16')}>
+      <div className={container}>
 
-        <header className="lg:col-span-4">
-          <h2 className={h2Class}>Questions traders ask</h2>
-          <p className="mt-4 text-[17px] leading-7 text-secondary">
-            Broker sync, real-time coaching, and account settings.
+        <header className="mx-auto mb-10 max-w-2xl text-center sm:mb-12">
+          <h2 className={cn(h2Class, 'text-balance')}>Before you start your journal</h2>
+          <p className="mt-4 text-pretty text-base text-secondary sm:text-lg">
+            How imports, trading rules, and session reviews fit together.
           </p>
-          <div className="mt-6">
-            <Link to="/faq" className={textLink}>
-              Read the full FAQ
-              <ArrowRight size={16} strokeWidth={2} />
-            </Link>
-          </div>
         </header>
 
-        <div className="rounded-2xl border border-primary/10 bg-surface px-6 shadow-card lg:col-span-8">
+        <div className="mx-auto max-w-3xl rounded-2xl border border-primary/10 bg-surface px-4 shadow-card sm:px-6">
           {faqs.map((item, idx) => {
             const isOpen = openIdx === idx;
             const answerId = `faq-answer-${idx}`;
             return (
               <div key={item.q} className="border-b border-primary/10 last:border-b-0">
                 <button
+                  type="button"
                   onClick={() => setOpenIdx(isOpen ? null : idx)}
                   aria-expanded={isOpen}
                   aria-controls={answerId}
@@ -73,16 +76,19 @@ export default function FAQSection() {
                 </button>
                 <div
                   id={answerId}
-                  role="region"
-                  className={cn('grid transition-[grid-template-rows] duration-200', isOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]')}
+                  hidden={!isOpen}
                 >
-                  <div className="overflow-hidden">
-                    <p className="max-w-2xl pb-6 text-[15px] leading-7 text-secondary">{item.a}</p>
-                  </div>
+                  <p className="max-w-2xl pb-6 text-pretty text-base text-secondary">{item.a}</p>
                 </div>
               </div>
             );
           })}
+        </div>
+        <div className="mt-6 text-center">
+          <Link to="/faq" className={textLink}>
+            Read the full FAQ
+            <ArrowRight size={16} aria-hidden="true" />
+          </Link>
         </div>
       </div>
     </section>

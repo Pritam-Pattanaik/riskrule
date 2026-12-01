@@ -3,6 +3,7 @@ import { Link, Outlet, useLocation } from 'react-router-dom';
 import { Menu, X, ArrowRight } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { cn } from '../../lib/cn';
+import { normalizePagePath } from '../../lib/siteMetadata';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Logo } from '../ui/Logo';
 import { useUIStore } from '../../stores/uiStore';
@@ -56,6 +57,10 @@ export default function MarketingLayout() {
   const location = useLocation();
   const { token } = useAuthStore();
   const { setBetaModalOpen } = useUIStore();
+  const path = normalizePagePath(location.pathname);
+  const isLandingOrPricing = path === '/' || path === '/pricing';
+  const showMobileSignup = !token && pastHero && !mobileMenuOpen && !isLandingOrPricing
+    && !location.pathname.startsWith('/privacy') && !location.pathname.startsWith('/terms');
 
   useEffect(() => {
     const handleScroll = () => {
@@ -93,7 +98,7 @@ export default function MarketingLayout() {
     location.pathname === path || location.pathname.startsWith(path + '/');
 
   return (
-    <div className="landing flex min-h-screen flex-col overflow-x-hidden bg-canvas text-primary">
+    <div className={cn('landing flex min-h-screen flex-col bg-canvas text-primary', path === '/' ? 'landing-home-route overflow-x-clip' : 'overflow-x-hidden')}>
       <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-md focus:bg-surface focus:px-4 focus:py-2">
         Skip to main content
       </a>
@@ -134,9 +139,9 @@ export default function MarketingLayout() {
               <Link to="/app" className={cn(btnPrimary, 'h-10 px-4 text-sm')}>Open app</Link>
             ) : (
               <>
-                <button onClick={() => setBetaModalOpen(true)} className={cn(quietLink, 'hidden px-3 py-2 xl:inline')}>
+                {path !== '/' && <button onClick={() => setBetaModalOpen(true)} className={cn(quietLink, 'hidden px-3 py-2 xl:inline')}>
                   Join the beta
-                </button>
+                </button>}
                 <Link to="/login" className={cn(quietLink, 'px-3 py-2')}>Sign in</Link>
                 <Link to="/signup" className={cn(btnPrimary, 'h-10 px-4 text-sm')}>Start free</Link>
               </>
@@ -258,7 +263,7 @@ export default function MarketingLayout() {
 
       {/* Phones only: a persistent way to start once the hero has scrolled away. */}
       <AnimatePresence>
-        {!token && pastHero && !mobileMenuOpen && !location.pathname.startsWith('/privacy') && !location.pathname.startsWith('/terms') && (
+        {showMobileSignup && (
           <motion.div
             initial={{ y: 80, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
@@ -272,9 +277,7 @@ export default function MarketingLayout() {
       </AnimatePresence>
 
       <BetaModal />
-      <ChatbotWidget
-        liftOnMobile={!token && pastHero && !mobileMenuOpen && !location.pathname.startsWith('/privacy') && !location.pathname.startsWith('/terms')}
-      />
+      <ChatbotWidget liftOnMobile={showMobileSignup} />
     </div>
   );
 }

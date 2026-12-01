@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import {
-  APPEARANCE_STORAGE_KEY, SYSTEM_COLOR_QUERY, getWorkspacePalette, isWorkspacePath,
+  APPEARANCE_STORAGE_KEY, DEFAULT_WORKSPACE_APPEARANCE, SYSTEM_COLOR_QUERY, getWorkspacePalette, isWorkspacePath,
   readWorkspaceAppearance, workspaceCssTokens, type WorkspaceAppearance,
 } from '../lib/workspaceAppearance';
 
@@ -21,6 +21,8 @@ function writePreference(key: string, value: string) {
   }
 }
 
+const workspaceTokenNames = Object.keys(workspaceCssTokens(getWorkspacePalette(DEFAULT_WORKSPACE_APPEARANCE, false)));
+
 function applyTheme(theme: UIState['theme'], palette?: ReturnType<typeof getWorkspacePalette>) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
@@ -28,6 +30,8 @@ function applyTheme(theme: UIState['theme'], palette?: ReturnType<typeof getWork
   root.toggleAttribute('data-workspace-appearance', Boolean(palette));
   if (palette) {
     for (const [name, value] of Object.entries(workspaceCssTokens(palette))) root.style.setProperty(name, value);
+  } else {
+    for (const name of workspaceTokenNames) root.style.removeProperty(name);
   }
   document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
     ?.setAttribute('content', palette?.canvas ?? (theme === 'dark' ? '#0F172A' : '#F8FAFC'));

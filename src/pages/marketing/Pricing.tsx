@@ -7,21 +7,10 @@ import { cn } from '../../lib/cn';
 
 type Cell = boolean | string;
 const rows: { label: string; starter: Cell; pro: Cell; elite: Cell }[] = [
-  { label: 'Broker connections', starter: '1', pro: 'Unlimited', elite: 'Unlimited' },
-  { label: 'R:R expectancy calculations', starter: true, pro: true, elite: true },
-  { label: '30-day performance ledger', starter: true, pro: true, elite: true },
-  { label: 'Setup attribution tags', starter: true, pro: true, elite: true },
-  { label: 'AI trading coach', starter: false, pro: true, elite: true },
-  { label: 'Voice playback for coach responses', starter: false, pro: true, elite: true },
-  { label: 'Daily loss limit tracking', starter: false, pro: true, elite: true },
-  { label: 'Economic calendar and volatility alerts', starter: false, pro: true, elite: true },
-  { label: 'CSV exports for accounting', starter: false, pro: true, elite: true },
-  { label: 'Broker sync through webhooks', starter: false, pro: true, elite: true },
-  { label: 'Voice co-pilot with custom personas', starter: false, pro: false, elite: true },
-  { label: 'Multi-account copy ledgers', starter: false, pro: false, elite: true },
-  { label: 'Strategy alert webhooks and API access', starter: false, pro: false, elite: true },
-  { label: 'A dedicated desk architect', starter: false, pro: false, elite: true },
-  { label: 'Priority support', starter: false, pro: false, elite: true },
+  { label: 'Broker imports and manual trade entry', starter: true, pro: true, elite: true },
+  { label: 'Trade ledger and net P&L', starter: true, pro: true, elite: true },
+  { label: 'Setup tags and expectancy analytics', starter: true, pro: true, elite: true },
+  { label: 'Daily Lunar AI chat messages', starter: '1', pro: '3', elite: '5' },
 ];
 
 function Mark({ v }: { v: Cell }) {
@@ -43,13 +32,13 @@ export default function Pricing() {
   return (
     <div className="w-full bg-canvas text-primary">
       <PageHero
-        title="Start free. Pay when it earns its place."
-        lead="Every plan includes the trade journal. Move to PRO when you want the coach and live limit tracking."
+        title="A trading journal for every plan"
+        lead="Log trades, review your results, and choose the Lunar AI chat allowance that fits how you work."
       />
 
-      <PricingSection />
+      <PricingSection showCompareLink={false} />
 
-      <Section title="Compare plans" lead="Everything each plan includes, side by side.">
+      <Section title="Compare plans" lead="See the journal tools and chat allowance included with each plan.">
         <div className="overflow-x-auto rounded-2xl border border-primary/10 bg-surface shadow-card">
           <table className="w-full min-w-[640px] border-collapse text-left text-[14.5px]">
             <thead>
@@ -72,7 +61,7 @@ export default function Pricing() {
             </tbody>
           </table>
         </div>
-        <p className="mt-4 text-[13px] text-tertiary">Prices are in Indian rupees. Yearly billing saves 20%. Payments are processed by Razorpay.</p>
+        <p className="mt-4 text-[13px] text-tertiary">Prices are in Indian rupees. Razorpay shows the charge before you pay.</p>
       </Section>
 
       <TrustTicker />

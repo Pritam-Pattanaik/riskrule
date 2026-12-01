@@ -18,7 +18,7 @@ import { cn } from '../lib/cn';
 import { usePaymentStore } from '../stores/paymentStore';
 import { useRazorpayCheckout } from '../hooks/useRazorpayCheckout';
 import { toast } from 'sonner';
-import { motion, AnimatePresence } from 'framer-motion';
+import { AnimatePresence } from 'framer-motion';
 import { AnimatedTabs } from '../components/ui/Motion';
 import { BrokerHealthCard } from '../components/settings/brokers/BrokerHealthCard';
 import { BrokerConnectionWizard } from '../components/settings/brokers/BrokerConnectionWizard';
@@ -208,7 +208,7 @@ export default function Settings() {
   // broker param is always the broker NAME (e.g. 'dhan'), never the UUID.
   // The sync, disconnect, and token-update routes all expect /api/brokers/:brokerName.
   const handleBrokerSync = async (broker: string, fullSync = false) => {
-    const { error, count, needsReauth } = await syncConnection(broker, fullSync);
+    const { error, count, needsReauth, alreadySyncing } = await syncConnection(broker, fullSync);
     if (needsReauth) {
       // Resolve the display name from the registry — never hardcode a broker name here.
       const provider = getBrokerProvider(broker);
@@ -221,6 +221,8 @@ export default function Settings() {
       } else {
         notify.warning(`${brokerName} session expired. The server will attempt automatic re-authentication.`);
       }
+    } else if (alreadySyncing) {
+      notify.info('A trade import is already running.');
     } else if (error) {
       notify.error(`Sync failed: ${error}`);
     } else {
@@ -305,22 +307,22 @@ export default function Settings() {
 
 
   return (
-    <div className="pb-16 space-y-8 font-sans animate-fadeIn">
+    <div className="space-y-6 font-sans">
       
       {/* Institutional Page Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border pb-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
 
-          <h1 className="font-display text-3xl font-black text-primary tracking-tight">Settings</h1>
-          <p className="text-sm text-tertiary mt-1 max-w-2xl leading-relaxed">
-            Manage broker connections, trading rules, appearance, notifications and account details.
+          <h1 className="text-3xl font-semibold text-primary">Settings</h1>
+          <p className="desk-description">
+            Manage your connections, trading rules, and workspace preferences.
           </p>
         </div>
         
         {activeTab === 'brokers' && (
           <Button
             onClick={() => setWizardOpen(true)}
-            className="h-12 px-6 font-bold text-sm shadow-iris shrink-0 gap-2"
+            className="shrink-0"
           >
             <Link2 size={16} /> Connect broker
           </Button>
@@ -328,7 +330,7 @@ export default function Settings() {
       </div>
 
       {/* Horizontal Pill Tabs Workspace Architecture */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-border-subtle scrollbar-none">
+      <div role="group" aria-label="Settings sections" className="flex items-center gap-1 overflow-x-auto border-b border-border pb-2">
         {tabs.map(tab => {
           const isActive = activeTab === tab.id;
           return (
@@ -336,27 +338,17 @@ export default function Settings() {
               key={tab.id}
               aria-pressed={isActive} onClick={() => setSearchParams({tab: tab.id})}
               className={cn(
-                'relative px-5 py-3 rounded-2xl font-bold text-[13px] transition-all duration-200 shrink-0 select-none flex items-center gap-2',
+                'flex min-h-11 shrink-0 items-center gap-2 rounded-lg border px-3 text-sm font-medium transition-colors',
                 isActive
-                  ? 'text-primary bg-surface-2 shadow-sm border border-border/80'
-                  : 'text-tertiary hover:text-secondary hover:bg-surface-1/60 border border-transparent'
+                  ? 'border-border bg-surface-2 text-primary'
+                  : 'border-transparent text-secondary hover:bg-surface-1 hover:text-primary'
               )}
             >
               <span>{tab.label}</span>
               {tab.count !== undefined && (
-                <span className={cn(
-                  'px-2 py-0.5 rounded-full text-[10px] font-mono font-bold',
-                  isActive ? 'bg-iris text-white' : 'bg-surface-1 text-muted border border-border'
-                )}>
+                <span className="text-xs tabular-nums text-secondary">
                   {tab.count}
                 </span>
-              )}
-              {isActive && (
-                <motion.div
-                  layoutId="settings-tab"
-                  className="absolute bottom-0 left-3 right-3 h-[2px] bg-iris rounded-full shadow-[0_0_10px_rgba(var(--color-iris),0.8)]"
-                  transition={{ type: "spring", stiffness: 400, damping: 30 }}
-                />
               )}
             </button>
           );

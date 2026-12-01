@@ -105,6 +105,7 @@ export const usePaymentStore = create<PaymentState>((set, get) => ({
         '/payment/verify',
         params
       );
+      if (!data.success) throw new Error(data.message || 'Payment verification failed');
       set({ currentPlan: data.plan, loading: false });
       // Refresh full status
       await get().fetchStatus();
