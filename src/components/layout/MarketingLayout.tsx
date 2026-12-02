@@ -9,6 +9,7 @@ import { Logo } from '../ui/Logo';
 import { useUIStore } from '../../stores/uiStore';
 import BetaModal from '../marketing/BetaModal';
 import ChatbotWidget from '../chatbot/ChatbotWidget';
+import { useCookieConsent } from '../cookies/cookieConsentContext';
 import { container, btnPrimary } from '../marketing/MarketingBits';
 
 const navLinks = [
@@ -42,6 +43,7 @@ const footerColumns = [
     title: 'Legal',
     links: [
       { name: 'Privacy', to: '/privacy' },
+      { name: 'Cookie Policy', to: '/cookie-policy' },
       { name: 'Terms', to: '/terms' },
     ],
   },
@@ -57,10 +59,12 @@ export default function MarketingLayout() {
   const location = useLocation();
   const { token } = useAuthStore();
   const { setBetaModalOpen } = useUIStore();
+  const { bannerVisible, openSettings } = useCookieConsent();
   const path = normalizePagePath(location.pathname);
   const isLandingOrPricing = path === '/' || path === '/pricing';
-  const showMobileSignup = !token && pastHero && !mobileMenuOpen && !isLandingOrPricing
-    && !location.pathname.startsWith('/privacy') && !location.pathname.startsWith('/terms');
+  const showMobileSignup = !token && pastHero && !mobileMenuOpen && !isLandingOrPricing && !bannerVisible
+    && !location.pathname.startsWith('/privacy') && !location.pathname.startsWith('/terms')
+    && !location.pathname.startsWith('/cookie-policy');
 
   useEffect(() => {
     const handleScroll = () => {
@@ -240,11 +244,22 @@ export default function MarketingLayout() {
               <ul className="mt-4 flex flex-col gap-3">
                 {col.links.map(l => (
                   <li key={l.to}>
-                    <Link to={l.to} className="rounded-md text-sm text-slate-400 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--brand-green)]">
+                    <Link to={l.to} className="rounded-md text-sm text-slate-400 outline-none transition-colors hover:text-white focus-visible:ring-2 focus-visible:ring-[var(--brand-green)]">
                       {l.name}
                     </Link>
                   </li>
                 ))}
+                {col.title === 'Legal' && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={openSettings}
+                      className="rounded-md text-left text-sm text-slate-400 outline-none transition-colors hover:text-white focus-visible:ring-2 focus-visible:ring-[var(--brand-green)]"
+                    >
+                      Cookie Settings
+                    </button>
+                  </li>
+                )}
               </ul>
             </div>
           ))}
