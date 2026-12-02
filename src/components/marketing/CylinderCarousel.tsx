@@ -1,27 +1,6 @@
 /**
- * Cylinder geometry adapted from VengeanceUI by Ashutoshx7.
- * https://github.com/Ashutoshx7/VengeanceUI/blob/main/src/components/ui/cylinder-carousel.tsx
- *
- * MIT License
- * Copyright (c) 2025-2026 Ashutoshx7
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
+ * Scroll-linked vertical depth carousel with damped rAF interpolation.
+ * Geometry concept adapted from VengeanceUI (MIT License, Ashutoshx7).
  */
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
@@ -35,33 +14,57 @@ interface Slide {
 
 interface CylinderCarouselProps {
   label: string;
+  header?: ReactNode;
+  footer?: ReactNode;
   slides: [Slide, Slide, Slide, ...Slide[]];
 }
 
-export default function CylinderCarousel({ label, slides }: CylinderCarouselProps) {
+const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
+
+/** Quintic smootherstep with a centered dwell plateau around each integer slide index. */
+function applyDwell(progress: number, maxIndex: number): number {
+  const clamped = clamp(progress, 0, maxIndex);
+  const index = Math.floor(clamped);
+  if (index >= maxIndex) return maxIndex;
+  const frac = clamped - index;
+  const t = clamp((frac - 0.18) / 0.64, 0, 1);
+  const eased = t * t * t * (t * (t * 6 - 15) + 10);
+  return index + eased;
+}
+
+export default function CylinderCarousel({ label, header, footer, slides }: CylinderCarouselProps) {
   const [scrolling, setScrolling] = useState(false);
   const [active, setActive] = useState(0);
   const section = useRef<HTMLElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLDivElement>(null);
+  const progressBar = useRef<HTMLSpanElement>(null);
+  const topInsetRef = useRef(84);
+  const travelRef = useRef(0);
   const count = slides.length;
 
   useEffect(() => {
     const deck = track.current;
     const sticky = stage.current;
-    if (!deck || !sticky || !window.ResizeObserver || !CSS.supports('width', '1cqw')
-      || !CSS.supports('width', 'calc(1px / tan(0.125turn))')) return;
+    const root = section.current;
+    if (!deck || !sticky || !root || !window.ResizeObserver) return;
 
     const motion = window.matchMedia('(prefers-reduced-motion: no-preference)');
     const panels = Array.from(deck.children) as HTMLElement[];
     let frame = 0;
 
     function measure() {
-      if (!deck || !sticky) return;
+      if (!deck || !sticky || !root) return;
       const tallestPanel = Math.max(...panels.map(panel => panel.offsetHeight));
       const chrome = Math.max(40, sticky.offsetHeight - deck.offsetHeight);
-      const inset = Number.parseFloat(getComputedStyle(sticky).top);
-      setScrolling(motion.matches && tallestPanel + chrome + inset + 16 <= window.innerHeight);
+      const inset = Number.parseFloat(getComputedStyle(sticky).top) || 84;
+      topInsetRef.current = inset;
+      travelRef.current = Math.max(0, root.offsetHeight - sticky.offsetHeight);
+      setScrolling(
+        motion.matches &&
+          window.innerWidth >= 640 &&
+          tallestPanel + chrome + inset + 24 <= window.innerHeight,
+      );
     }
 
     function queueMeasure() {
@@ -71,8 +74,9 @@ export default function CylinderCarousel({ label, slides }: CylinderCarouselProp
 
     const observer = new ResizeObserver(queueMeasure);
     observer.observe(sticky);
+    observer.observe(root);
     panels.forEach(panel => observer.observe(panel));
-    window.addEventListener('resize', queueMeasure);
+    window.addEventListener('resize', queueMeasure, { passive: true });
     motion.addEventListener('change', queueMeasure);
     measure();
 
@@ -87,67 +91,181 @@ export default function CylinderCarousel({ label, slides }: CylinderCarouselProp
   useEffect(() => {
     const root = section.current;
     const sticky = stage.current;
-    if (!scrolling || !root || !sticky) return;
+    const deck = track.current;
+    if (!scrolling || !root || !sticky || !deck) return;
+
+    const panels = Array.from(deck.children) as HTMLElement[];
+    const maxIndex = count - 1;
     let frame = 0;
-    let last = -1;
+    let lastTime = performance.now();
+    let lastActive = -1;
 
-    const update = () => {
+    const readRawProgress = () => {
+      const travel = Math.max(1, root.offsetHeight - sticky.offsetHeight);
+      travelRef.current = travel;
+      const raw = clamp((topInsetRef.current - root.getBoundingClientRect().top) / travel, 0, 1);
+      return raw * maxIndex;
+    };
+
+    let smoothed = readRawProgress();
+
+    const applyVisuals = (visualProgress: number) => {
+      for (let i = 0; i < panels.length; i++) {
+        const offset = i - visualProgress;
+        const abs = Math.abs(offset);
+        panels[i].style.setProperty('--panel-offset', offset.toFixed(4));
+        panels[i].style.setProperty('--panel-abs', abs.toFixed(4));
+      }
+      if (progressBar.current) {
+        const ratio = clamp(visualProgress / Math.max(1, maxIndex), 0, 1);
+        progressBar.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
+      }
+    };
+
+    const tick = (now: number) => {
       frame = 0;
-      const travel = root.offsetHeight - sticky.offsetHeight;
-      if (travel <= 0) return;
-      const top = Number.parseFloat(getComputedStyle(sticky).top);
-      const progress = Math.min(1, Math.max(0, (top - root.getBoundingClientRect().top) / travel));
-      const index = Math.round(progress * (count - 1));
-      if (index === last) return;
-      last = index;
-      setActive(index);
-    };
-    const queueUpdate = () => {
-      if (!frame) frame = requestAnimationFrame(update);
+      const raw = readRawProgress();
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      // Frame-rate-independent exponential smoothing for silky wheel/trackpad response
+      const alpha = 1 - Math.exp(-15 * dt);
+      smoothed += (raw - smoothed) * alpha;
+
+      const settled = Math.abs(raw - smoothed) < 0.0005;
+      if (settled) smoothed = raw;
+
+      const visual = applyDwell(smoothed, maxIndex);
+      applyVisuals(visual);
+
+      const nearest = Math.round(raw);
+      if (nearest !== lastActive) {
+        lastActive = nearest;
+        setActive(nearest);
+      }
+
+      if (!settled) {
+        frame = requestAnimationFrame(tick);
+      }
     };
 
-    window.addEventListener('scroll', queueUpdate, { passive: true });
-    window.addEventListener('resize', queueUpdate);
-    update();
+    const queueTick = () => {
+      if (!frame) {
+        lastTime = performance.now();
+        frame = requestAnimationFrame(tick);
+      }
+    };
+
+    // Sync initial state immediately so panels never flash stacked
+    applyVisuals(applyDwell(smoothed, maxIndex));
+    const initialNearest = Math.round(smoothed);
+    lastActive = initialNearest;
+    setActive(initialNearest);
+
+    window.addEventListener('scroll', queueTick, { passive: true });
+    window.addEventListener('resize', queueTick, { passive: true });
 
     return () => {
       cancelAnimationFrame(frame);
-      window.removeEventListener('scroll', queueUpdate);
-      window.removeEventListener('resize', queueUpdate);
+      window.removeEventListener('scroll', queueTick);
+      window.removeEventListener('resize', queueTick);
     };
   }, [count, scrolling]);
 
+  const scrollToSlide = (index: number) => {
+    const root = section.current;
+    const sticky = stage.current;
+    if (!root || !sticky) return;
+    const travel = Math.max(0, root.offsetHeight - sticky.offsetHeight);
+    if (travel <= 0) return;
+    const rootDocTop = window.scrollY + root.getBoundingClientRect().top;
+    const targetY = rootDocTop - topInsetRef.current + (index / Math.max(1, count - 1)) * travel;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({
+      top: Math.max(0, targetY),
+      behavior: reduce ? 'auto' : 'smooth',
+    });
+  };
+
   const current = scrolling ? active : 0;
-  const CurrentIcon = slides[current].icon;
+
   return (
     <section
-      ref={section} aria-label={label} className="marketing-cylinder-story" data-scrolling={scrolling}
+      ref={section}
+      aria-label={label}
+      className="marketing-cylinder-story"
+      data-scrolling={scrolling}
       style={{ '--cylinder-steps': count - 1 } as CSSProperties}
     >
       <div ref={stage} className="marketing-cylinder-stage">
+        {header}
+
         {scrolling && (
-          <div className="mb-3 flex items-center justify-center gap-3 text-xs sm:text-sm" aria-hidden="true">
-            <span className="flex items-center gap-1.5 font-medium text-primary">
-              <CurrentIcon size={15} className="text-accent" />{slides[current].label}
-            </span>
-            <div className="flex gap-1.5">
-              {slides.map(({ label: step }, index) => (
-                <span key={step} className={cn('h-1 w-3 rounded-full', current === index ? 'bg-accent' : 'bg-primary/15')} />
-              ))}
+          <div className="mx-auto mb-5 max-w-xl">
+            <div
+              role="tablist"
+              aria-label={`${label} features`}
+              className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2"
+            >
+              {slides.map(({ label: step, icon: Icon }, index) => {
+                const isCurrent = current === index;
+                return (
+                  <button
+                    key={step}
+                    type="button"
+                    role="tab"
+                    aria-selected={isCurrent}
+                    onClick={() => scrollToSlide(index)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowRight') {
+                        e.preventDefault();
+                        scrollToSlide((index + 1) % count);
+                      } else if (e.key === 'ArrowLeft') {
+                        e.preventDefault();
+                        scrollToSlide((index - 1 + count) % count);
+                      }
+                    }}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium outline-none transition-[background-color,border-color,color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:ring-2 focus-visible:ring-accent sm:text-[13px]',
+                      isCurrent
+                        ? 'border-primary/15 bg-surface text-primary shadow-xs'
+                        : 'border-transparent bg-transparent text-secondary hover:bg-surface/75 hover:text-primary',
+                    )}
+                  >
+                    <Icon
+                      size={14}
+                      className={cn('transition-colors duration-200', isCurrent ? 'text-accent' : 'text-tertiary')}
+                      aria-hidden="true"
+                    />
+                    <span>{step}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mx-auto mt-3 h-[2px] w-48 overflow-hidden rounded-full bg-primary/10" aria-hidden="true">
+              <span
+                ref={progressBar}
+                className="block h-full w-full origin-left bg-accent will-change-transform"
+                style={{ transform: 'scaleX(0)' }}
+              />
             </div>
           </div>
         )}
-        <div className="marketing-cylinder min-w-0" style={{ '--cylinder-step': `${1 / count}turn`, '--cylinder-spin': `${-current / count}turn` } as CSSProperties}>
+
+        <div className="marketing-cylinder min-w-0">
           <div ref={track} className="marketing-cylinder-track">
             {slides.map(({ label: slideLabel, content }, index) => {
               const inactive = scrolling && current !== index;
               return (
                 <div
-                  key={slideLabel} role="group" aria-label={slideLabel} aria-hidden={inactive || undefined}
+                  key={slideLabel}
+                  role="group"
+                  aria-label={slideLabel}
+                  aria-hidden={inactive || undefined}
                   {...{ inert: inactive ? '' : undefined }}
                   data-active={!inactive}
                   className="marketing-cylinder-panel min-w-0"
-                  style={{ '--cylinder-face': `${index / count}turn` } as CSSProperties}
                 >
                   {content}
                 </div>
@@ -155,6 +273,8 @@ export default function CylinderCarousel({ label, slides }: CylinderCarouselProp
             })}
           </div>
         </div>
+
+        {footer}
       </div>
     </section>
   );

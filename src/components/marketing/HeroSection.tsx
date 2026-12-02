@@ -22,15 +22,15 @@ const topics = [
 
 export default function HeroSection() {
   const copy = useRef<HTMLDivElement>(null);
-  const [inView, setInView] = useState(false);
+  const [inView, setInView] = useState(true);
 
   useEffect(() => {
-    if (!copy.current || !('IntersectionObserver' in window)) {
-      setInView(true);
-      return;
-    }
+    if (!copy.current || !('IntersectionObserver' in window)) return;
 
-    const observer = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting));
+    const observer = new IntersectionObserver(
+      ([entry]) => setInView(entry.isIntersecting),
+      { threshold: 0 },
+    );
     observer.observe(copy.current);
     return () => observer.disconnect();
   }, []);

@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useReducedMotion } from 'framer-motion';
-import { cn } from '../../lib/cn';
 import { container } from './MarketingBits';
 
 const lines = ['See what worked.', 'Know what to review.'].map(line => line.split(' '));
@@ -8,24 +7,79 @@ const lines = ['See what worked.', 'Know what to review.'].map(line => line.spli
 export default function LandingTagline() {
   const heading = useRef<HTMLHeadingElement>(null);
   const reducedMotion = useReducedMotion();
-  const [highlighted, setHighlighted] = useState<number | null>(null);
 
   useEffect(() => {
-    if (reducedMotion || !heading.current || !('IntersectionObserver' in window)) return;
+    const el = heading.current;
+    if (!el) return;
 
-    const words = Array.from(heading.current.querySelectorAll('[data-tagline-word]'));
-    const observer = new IntersectionObserver(entries => {
-      let lastVisible = -1;
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        lastVisible = Math.max(lastVisible, words.indexOf(entry.target));
-        observer.unobserve(entry.target);
+    const words = Array.from(el.querySelectorAll<HTMLElement>('[data-tagline-word]'));
+    if (!words.length) return;
+
+    if (reducedMotion || !('IntersectionObserver' in window)) {
+      words.forEach(word => {
+        word.dataset.lit = 'true';
+      });
+      return;
+    }
+
+    let maxLit = 0;
+    let frame = 0;
+    let inView = false;
+
+    const evaluate = () => {
+      frame = 0;
+      const rect = el.getBoundingClientRect();
+      const vh = window.innerHeight || 800;
+      const startY = vh * 0.86;
+      const endY = vh * 0.44;
+      const progress = Math.min(1, Math.max(0, (startY - rect.top) / Math.max(1, startY - endY)));
+      const targetLit = progress >= 0.96 ? words.length : Math.floor(progress * (words.length + 0.35));
+
+      if (targetLit > maxLit) {
+        for (let i = maxLit; i < targetLit; i++) {
+          words[i].dataset.lit = 'true';
+        }
+        maxLit = targetLit;
       }
-      setHighlighted(previous => Math.max(previous ?? 0, lastVisible + 1));
-    }, { rootMargin: '0px 0px -4%', threshold: 0.5 });
 
-    words.forEach(word => observer.observe(word));
-    return () => observer.disconnect();
+      if (maxLit >= words.length) {
+        teardownScroll();
+      }
+    };
+
+    const queueEvaluate = () => {
+      if (!frame && maxLit < words.length) {
+        frame = requestAnimationFrame(evaluate);
+      }
+    };
+
+    const teardownScroll = () => {
+      window.removeEventListener('scroll', queueEvaluate);
+      window.removeEventListener('resize', queueEvaluate);
+    };
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        inView = entry.isIntersecting;
+        if (inView && maxLit < words.length) {
+          window.addEventListener('scroll', queueEvaluate, { passive: true });
+          window.addEventListener('resize', queueEvaluate, { passive: true });
+          queueEvaluate();
+        } else {
+          teardownScroll();
+        }
+      },
+      { rootMargin: '120px 0px 120px 0px' },
+    );
+
+    observer.observe(el);
+    evaluate();
+
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      teardownScroll();
+    };
   }, [reducedMotion]);
 
   return (
@@ -38,15 +92,13 @@ export default function LandingTagline() {
               {line.map((word, index) => {
                 const position = lineIndex === 0 ? index : lines[0].length + index;
                 return (
-                  <span key={word} className="inline-block whitespace-pre">
+                  <span key={`${lineIndex}-${word}`} className="inline-block whitespace-pre">
                     {index > 0 && ' '}
                     <span
                       data-tagline-word
-                      className={cn(
-                        'motion-safe:transition-opacity motion-safe:duration-200 motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)]',
-                        highlighted !== null && position >= highlighted && 'motion-safe:opacity-40',
-                      )}
-                      style={{ transitionDelay: `${position * 35}ms` }}
+                      data-lit={reducedMotion ? 'true' : undefined}
+                      className="tagline-word"
+                      style={{ transitionDelay: `${Math.min(position * 22, 110)}ms` }}
                     >
                       {word}
                     </span>

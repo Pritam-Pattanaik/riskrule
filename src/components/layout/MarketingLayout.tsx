@@ -67,13 +67,22 @@ export default function MarketingLayout() {
     && !location.pathname.startsWith('/cookie-policy');
 
   useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 8);
-      setPastHero(window.scrollY > 720);
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const y = window.scrollY;
+      setScrolled(prev => (prev === (y > 8) ? prev : y > 8));
+      setPastHero(prev => (prev === (y > 720) ? prev : y > 720));
     };
-    handleScroll();
+    const handleScroll = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
     window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', handleScroll);
+    };
   }, []);
 
   useEffect(() => {

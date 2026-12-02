@@ -1297,50 +1297,64 @@ body:has(.trading-desk) :is(input:not([type=checkbox]):not([type=radio]):not([ty
 }
 
 .marketing-cylinder-stage {
-  top: 5rem;
+  top: 5.25rem;
 }
 
 .marketing-cylinder-track {
   display: grid;
-  gap: 1rem;
+  gap: 1.25rem;
 }
 
-@supports (width: 1cqw) and (width: calc(1px / tan(0.125turn))) {
-  @media (prefers-reduced-motion: no-preference) {
-    .marketing-cylinder-story[data-scrolling="true"]::after {
-      display: block;
-      content: "";
-      height: calc(var(--cylinder-steps) * clamp(144px, 24svh, 248px));
-    }
+@media (prefers-reduced-motion: no-preference) {
+  .marketing-cylinder-story[data-scrolling="true"]::after {
+    display: block;
+    content: "";
+    height: calc(var(--cylinder-steps) * clamp(240px, 34svh, 340px));
+  }
 
-    [data-scrolling="true"] .marketing-cylinder-stage {
-      position: sticky;
-    }
+  [data-scrolling="true"] .marketing-cylinder-stage {
+    position: sticky;
+  }
 
-    [data-scrolling="true"] .marketing-cylinder {
-      container-type: inline-size;
-      overflow: hidden;
-      perspective: 1400px;
-    }
+  [data-scrolling="true"] .marketing-cylinder {
+    overflow: visible;
+  }
 
-    [data-scrolling="true"] .marketing-cylinder-track {
-      --cylinder-depth: calc(50cqw / tan(var(--cylinder-step) / 2));
-      gap: 0;
-      pointer-events: none;
-      transform-style: preserve-3d;
-      transform: translateZ(var(--cylinder-depth)) rotateY(var(--cylinder-spin));
-      transition: transform 400ms cubic-bezier(0.22, 1, 0.36, 1);
-    }
+  [data-scrolling="true"] .marketing-cylinder-track {
+    gap: 0;
+    perspective: 1200px;
+    transform-style: preserve-3d;
+  }
 
-    [data-scrolling="true"] .marketing-cylinder-panel {
-      grid-area: 1 / 1;
-      backface-visibility: hidden;
-      transform: rotateY(var(--cylinder-face)) translateZ(calc(-1 * var(--cylinder-depth)));
-    }
+  [data-scrolling="true"] .marketing-cylinder-panel {
+    grid-area: 1 / 1;
+    pointer-events: none;
+    will-change: transform, opacity;
+    transform-origin: 50% 50%;
+    transform:
+      perspective(1200px)
+      translate3d(0, calc(var(--panel-offset, 1) * 28%), calc(var(--panel-abs, 1) * -72px))
+      rotateX(calc(var(--panel-offset, 1) * -12deg))
+      scale(calc(1 - min(var(--panel-abs, 1), 1.5) * 0.055));
+    opacity: clamp(0, calc(1 - var(--panel-abs, 1) * 1.25), 1);
+  }
 
-    [data-scrolling="true"] .marketing-cylinder-panel[data-active="true"] {
-      pointer-events: auto;
-    }
+  [data-scrolling="true"] .marketing-cylinder-panel[data-active="true"] {
+    pointer-events: auto;
+    z-index: 2;
+  }
+}
+
+/* Word-by-word scroll tagline reveal (B11) */
+@media (prefers-reduced-motion: no-preference) {
+  .tagline-word {
+    opacity: 0.25;
+    transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: opacity;
+  }
+
+  .tagline-word[data-lit="true"] {
+    opacity: 1;
   }
 }
 
@@ -1361,23 +1375,38 @@ body:has(.trading-desk) :is(input:not([type=checkbox]):not([type=radio]):not([ty
 }
 
 @keyframes hero-text-cycle {
-  0%, 30.5%, 100% { opacity: 1; transform: translateY(0); }
-  33.333333% { opacity: 0; transform: translateY(-0.16em); }
-  97.166667% { opacity: 0; transform: translateY(0.16em); }
+  0%, 26% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  30% {
+    opacity: 0;
+    transform: translate3d(0, -0.28em, 0);
+  }
+  95% {
+    opacity: 0;
+    transform: translate3d(0, 0.28em, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .hero-loop-item {
-    animation: hero-text-cycle 11.4s cubic-bezier(0.4, 0, 0.2, 1) infinite both;
+    will-change: transform, opacity;
+    backface-visibility: hidden;
+    animation: hero-text-cycle 7.8s cubic-bezier(0.22, 1, 0.36, 1) infinite both;
   }
 
   /* Three messages share one timeline, with the same phase for headline and copy. */
   .hero-loop-item:nth-child(2) {
-    animation-delay: -7.6s;
+    animation-delay: -5.2s;
   }
 
   .hero-loop-item:nth-child(3) {
-    animation-delay: -3.8s;
+    animation-delay: -2.6s;
   }
 
   .hero-loop[data-playing="false"] .hero-loop-item {
