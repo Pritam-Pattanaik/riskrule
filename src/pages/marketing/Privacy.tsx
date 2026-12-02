@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { PageHero } from '../../components/marketing/MarketingBits';
 
@@ -59,6 +60,7 @@ export default function Privacy() {
             <li>Export your complete trade history as CSV/JSON.</li>
             <li>Disconnect any linked brokerages, immediately purging the associated connection tokens.</li>
             <li>Delete your account permanently, which initiates a hard delete of all your records within 30 days.</li>
+            <li>Manage optional analytics cookies at any time on our <Link to="/cookie-policy">Cookie Policy</Link> page.</li>
           </ul>
 
           <h2>6. Contact Our Security Team</h2>

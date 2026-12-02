@@ -42,6 +42,10 @@ export const publicPages = {
     title: 'Privacy Policy | RiskRule',
     description: 'Read how RiskRule handles personal information, account data, and trading records.',
   },
+  '/cookie-policy': {
+    title: 'Cookie Policy | RiskRule',
+    description: 'Learn how RiskRule uses essential cookies, optional Google Analytics 4, and how to manage or withdraw your consent.',
+  },
   '/terms': {
     title: 'Terms of Service | RiskRule',
     description: 'Read the terms that apply to RiskRule accounts and use of the trading journal.',

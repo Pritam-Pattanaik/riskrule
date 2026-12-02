@@ -22,6 +22,10 @@ import { BrokerOnboarding } from './components/settings/brokers/BrokerOnboarding
 import { useAuthStore } from './stores/authStore';
 import { useNotificationStore } from './stores/notificationStore';
 import { NotificationBanner, NotificationPanel } from './components/notifications';
+import { CookieConsentProvider } from './components/cookies/CookieConsentProvider';
+import { CookieConsent } from './components/cookies/CookieConsent';
+import { CookieSettingsModal } from './components/cookies/CookieSettingsModal';
+import { AnalyticsManager } from './components/cookies/AnalyticsManager';
 
 const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : React.useLayoutEffect;
 
@@ -52,6 +56,7 @@ const ChangelogPage = React.lazy(() => import('./pages/marketing/ChangelogPage')
 const About = React.lazy(() => import('./pages/marketing/About'));
 const Pricing = React.lazy(() => import('./pages/marketing/Pricing'));
 const Privacy = React.lazy(() => import('./pages/marketing/Privacy'));
+const CookiePolicy = React.lazy(() => import('./pages/marketing/CookiePolicy'));
 const Terms = React.lazy(() => import('./pages/marketing/Terms'));
 const AdminDashboard = React.lazy(() => import('./pages/AdminDashboard'));
 const AdminOverview = React.lazy(() => import('./pages/admin/AdminOverview'));
@@ -169,8 +174,9 @@ export default function App() {
   }, []);
 
   return (
-    <>
+    <CookieConsentProvider>
     <RouteMetadata />
+    <AnalyticsManager />
     <Suspense fallback={<PageLoadingFallback />}>
       <SessionSync />
       <Routes>
@@ -186,6 +192,7 @@ export default function App() {
           <Route path="/changelog" element={<ChangelogPage />} />
           <Route path="/about" element={<About />} />
           <Route path="/privacy" element={<Privacy />} />
+          <Route path="/cookie-policy" element={<CookiePolicy />} />
           <Route path="/terms" element={<Terms />} />
         </Route>
 
@@ -235,7 +242,9 @@ export default function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Suspense>
+    <CookieConsent />
+    <CookieSettingsModal />
     <Toaster position="bottom-right" richColors expand={false} />
-    </>
+    </CookieConsentProvider>
   );
 }
