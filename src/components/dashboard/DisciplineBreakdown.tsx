@@ -5,44 +5,36 @@ interface DisciplineBreakdownProps {
   data: { name: string; value: number; color: string }[];
 }
 
-// Perfect and poor carry meaning. The middle band stays neutral.
-const SEGMENT_COLORS: Record<string, string> = {
-  'Perfect (4-5)': 'bg-success',
-  'Good (3)':      'bg-primary/30',
-  'Poor (1-2)':    'bg-danger',
+const colors: Record<string, string> = {
+  'Perfect (4-5)': 'rgb(var(--color-success))',
+  'Good (3)': 'rgb(var(--color-text-tertiary))',
+  'Poor (1-2)': 'rgb(var(--color-danger))',
 };
-
-/** Share of trades by discipline score: one stacked bar and a three-row key. */
 export default React.memo(function DisciplineBreakdown({ data }: DisciplineBreakdownProps) {
   const total = data.reduce((sum, d) => sum + d.value, 0);
 
-  if (total === 0) {
-    return <p className="py-8 text-center text-sm text-secondary">No rated trades yet</p>;
-  }
+  if (!total) return <p className="py-6 text-sm text-secondary">Rate a trade to see how often you followed your plan.</p>;
+
+  let offset = 0;
+  const segments = data.filter(item => item.value > 0).map(item => {
+    const start = offset;
+    offset += item.value / total * 100;
+    return `${colors[item.name]} ${start}% ${offset}%`;
+  });
 
   return (
-    <div role="img" aria-label="Discipline distribution">
-      <div className="flex h-2 gap-0.5 overflow-hidden rounded-full">
-        {data.filter(d => d.value > 0).map(d => (
-          <div
-            key={d.name}
-            className={SEGMENT_COLORS[d.name] ?? 'bg-primary/30'}
-            style={{ width: `${(d.value / total) * 100}%` }}
-          />
-        ))}
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-4">
+      <div aria-hidden="true" className="grid size-24 shrink-0 place-items-center rounded-full" style={{ background: `conic-gradient(${segments.join(', ')})` }}>
+        <div className="grid size-[4.5rem] content-center justify-items-center rounded-full bg-surface">
+          <strong className="text-xl tabular-nums">{total}</strong><span className="text-xs text-secondary">rated</span>
+        </div>
       </div>
-
-      <ul className="mt-5 flex flex-col gap-3">
-        {data.map(d => (
-          <li key={d.name} className="flex items-center gap-2 text-[13px]">
-            <span className={`h-2 w-2 shrink-0 rounded-full ${SEGMENT_COLORS[d.name] ?? 'bg-primary/30'}`} aria-hidden="true" />
-            <span className="text-secondary">{d.name}</span>
-            <span className="ml-auto font-mono tabular-nums text-primary">{d.value}</span>
-            <span className="w-12 text-right font-mono tabular-nums text-tertiary">
-              {formatPercent((d.value / total) * 100)}
-            </span>
-          </li>
-        ))}
+      <ul aria-label={`Discipline scores for ${total} rated trades`} className="min-w-36 flex-1 space-y-2">
+        {data.map(item => <li key={item.name} className="flex items-center gap-2 text-xs">
+          <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ background: colors[item.name] }} />
+          <span className="text-secondary">{item.name}</span>
+          <span className="ml-auto tabular-nums">{item.value} <span className="text-secondary">({formatPercent(item.value / total * 100)})</span></span>
+        </li>)}
       </ul>
     </div>
   );

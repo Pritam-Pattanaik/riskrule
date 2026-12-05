@@ -21,6 +21,13 @@ import { cn } from '../lib/cn';
 import { useTradeStrategies } from '../hooks/useTradeStrategies';
 import { useUrlState } from '../hooks/useUrlState';
 
+function csvCell(value: string | number | null | undefined): string {
+  if (typeof value === 'number') return String(value);
+  const text = value ?? '';
+  const safeText = /^\s*[=+@-]/.test(text) ? "'" + text : text;
+  return /[",\r\n]/.test(safeText) ? '"' + safeText.replaceAll('"', '""') + '"' : safeText;
+}
+
 export default function Trades() {
   const { trades, dailySummaries, loading, fetchTrades, addTrade, updateTrade, deleteTrade } = useTradeStore();
   
@@ -141,13 +148,13 @@ export default function Trades() {
     const rows = dataToExport.map(t => [
       getLocalYYYYMMDD(new Date(t.date)),
       t.symbol, t.market, t.direction, t.status,
-      t.entryPrice.toString(),
-      t.exitPrice?.toString() || '',
-      t.netPnl.toString(),
-      t.disciplineScore?.toString() || '',
+      t.entryPrice,
+      t.exitPrice,
+      t.netPnl,
+      t.disciplineScore,
       t.strategyName || 'Untagged',
     ]);
-    const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const csvContent = [headers, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -156,6 +163,7 @@ export default function Trades() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
   const handleExportCsv = () => {
@@ -169,11 +177,22 @@ export default function Trades() {
 
   const handleDeleteSelected = async () => {
     if (!confirm(`Are you sure you want to delete ${selectedTrades.size} selected trades?`)) return;
-    for (const id of Array.from(selectedTrades)) {
-      await deleteTrade(id);
+    const deleted = new Set<string>();
+    let failed = 0;
+    for (const id of selectedTrades) {
+      try {
+        await deleteTrade(id);
+        deleted.add(id);
+      } catch {
+        failed++;
+      }
     }
-    setSelectedTrades(new Set());
-    notify.success('Selected trades deleted successfully.');
+    setSelectedTrades(previous => new Set([...previous].filter(id => !deleted.has(id))));
+    if (failed) {
+      notify.error(`Deleted ${deleted.size} trades. Could not delete ${failed}. Try again.`);
+    } else {
+      notify.success('Selected trades deleted successfully.');
+    }
   };
 
   const handleSort = (key: string) => {
@@ -463,8 +482,12 @@ export default function Trades() {
                           onEdit={(t) => { setTradeToEdit(t); setIsFormOpen(true); }}
                           onDelete={async (id) => {
                             if(confirm('Delete this trade?')) {
-                              await deleteTrade(id);
-                              notify.success('Trade deleted');
+                              try {
+                                await deleteTrade(id);
+                                notify.success('Trade deleted');
+                              } catch {
+                                notify.error('Could not delete the trade. Try again.');
+                              }
                             }
                           }}
                         />

@@ -7,7 +7,7 @@ import { useUIStore } from '../../stores/uiStore';
 import { cn } from '../../lib/cn';
 import { motion } from 'framer-motion';
 
-export default function UserProfileDropdown({ collapsed }: { collapsed?: boolean }) {
+export default function UserProfileDropdown({ institute = false }: { collapsed?: boolean; institute?: boolean }) {
   const navigate = useNavigate();
   const { profile, signOut } = useAuthStore();
   const { theme, toggleTheme } = useUIStore();
@@ -18,7 +18,7 @@ export default function UserProfileDropdown({ collapsed }: { collapsed?: boolean
 
   const handleSignOut = async () => {
     await signOut();
-    navigate('/login');
+    navigate(institute ? '/org/login' : '/login');
   };
 
   return (
@@ -81,7 +81,7 @@ export default function UserProfileDropdown({ collapsed }: { collapsed?: boolean
             </div>
           </DropdownMenu.Item>
 
-          <DropdownMenu.Item
+          {!institute && <><DropdownMenu.Item
             onSelect={() => navigate('/app/settings?tab=appearance')}
             className="flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[13px] font-medium text-secondary hover:text-primary hover:bg-surface-1 transition-colors cursor-pointer outline-none select-none"
           >
@@ -95,7 +95,7 @@ export default function UserProfileDropdown({ collapsed }: { collapsed?: boolean
           >
             <Settings className="w-4 h-4" />
             Settings
-          </DropdownMenu.Item>
+          </DropdownMenu.Item></>}
 
           <DropdownMenu.Separator className="h-px bg-border my-1 mx-1" />
 

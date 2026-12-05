@@ -1,28 +1,34 @@
 import { app, seedData, users, trades, brokerConnections, aiInsights } from './mock_server';
 import http from 'http';
 
-const PORT = 3001;
-const BASE_URL = `http://localhost:${PORT}/api`;
-
-let server: http.Server;
+const HOST = '127.0.0.1';
+const EXPECTED_CASES = 82;
+let BASE_URL: string;
+let server: http.Server | undefined;
 let superAdminToken = '';
 let userToken = '';
 const testResults: { id: string; tier: string; feature: string; description: string; passed: boolean; error?: string }[] = [];
 
 // Helper to run mock server
-function startServer(): Promise<void> {
-  return new Promise((resolve) => {
-    server = app.listen(PORT, async () => {
-      console.log(`[Test Runner] Started mock server on port ${PORT}`);
-      await seedData();
+async function startServer(): Promise<void> {
+  await seedData();
+  const listener = app.listen(0, HOST);
+  server = listener;
+  await new Promise<void>((resolve, reject) => {
+    listener.once('error', reject);
+    listener.once('listening', () => {
+      listener.off('error', reject);
       resolve();
     });
   });
+  const address = listener.address();
+  if (!address || typeof address === 'string') throw new Error('Mock API address unavailable');
+  BASE_URL = `http://${HOST}:${address.port}/api`;
 }
 
 function stopServer(): Promise<void> {
   return new Promise((resolve) => {
-    if (server) {
+    if (server?.listening) {
       server.close(() => {
         console.log(`[Test Runner] Stopped mock server`);
         resolve();
@@ -49,9 +55,9 @@ async function runAllTests() {
   console.log('🏁 Starting E2E Test Suite Run (82 Test Cases)');
   console.log('==================================================\n');
 
-  await startServer();
-
+  let fatal = false;
   try {
+    await startServer();
     // Acquire tokens first
     await acquireTokens();
 
@@ -61,11 +67,12 @@ async function runAllTests() {
     await runTier3CrossFeature();
     await runTier4RealWorldScenarios();
 
-  } catch (err: any) {
+  } catch (err) {
+    fatal = true;
     console.error('Fatal test runner error:', err);
   } finally {
     await stopServer();
-    printSummary();
+    printSummary(fatal);
   }
 }
 
@@ -78,8 +85,7 @@ async function acquireTokens() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: 'superadmin@riskrule.in', password: 'admin123' })
   });
-  const saJson: any = await saRes.json();
-  superAdminToken = saJson.token;
+  superAdminToken = await readLoginToken(saRes, 'super admin');
 
   // Normal User login
   const uRes = await fetch(`${BASE_URL}/auth/login`, {
@@ -87,13 +93,19 @@ async function acquireTokens() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: 'user@riskrule.in', password: 'user123' })
   });
-  const uJson: any = await uRes.json();
-  userToken = uJson.token;
+  userToken = await readLoginToken(uRes, 'trader');
 
   console.log('🔑 Tokens acquired successfully!\n');
 }
 
-function printSummary() {
+async function readLoginToken(response: Response, actor: string): Promise<string> {
+  if (!response.ok) throw new Error(`Mock ${actor} login returned HTTP ${response.status}`);
+  const body = await response.json();
+  if (typeof body?.token !== 'string' || !body.token) throw new Error(`Mock ${actor} login returned no token`);
+  return body.token;
+}
+
+function printSummary(fatal: boolean) {
   const total = testResults.length;
   const passed = testResults.filter(r => r.passed).length;
   const failed = total - passed;
@@ -102,16 +114,15 @@ function printSummary() {
   console.log('📊 TEST SUMMARY REPORT');
   console.log('==================================================');
   console.log(`Total Tests Run: ${total}`);
-  console.log(`Passed:         ${passed} ( ${((passed/total)*100).toFixed(1)}% )`);
+  console.log(`Passed:         ${passed} ( ${(total ? (passed / total) * 100 : 0).toFixed(1)}% )`);
   console.log(`Failed:         ${failed}`);
   console.log('==================================================');
 
-  if (failed > 0) {
-    console.error('\n🚨 SOME TESTS FAILED!');
-    process.exit(1);
+  if (fatal || failed > 0 || total !== EXPECTED_CASES) {
+    console.error(`\nMock API suite failed or incomplete (${total}/${EXPECTED_CASES} cases run).`);
+    process.exitCode = 1;
   } else {
-    console.log('\n🎉 ALL 82 TEST CASES PASSED SUCCESSFULLY!');
-    process.exit(0);
+    console.log(`\nAll ${total} mock API cases passed.`);
   }
 }
 

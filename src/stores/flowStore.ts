@@ -31,14 +31,19 @@ interface FlowState {
   // Actions
   fetchIntelligence: (isBackground?: boolean) => Promise<void>;
   fetchNarrative: () => Promise<void>;
+  reset: () => void;
 }
+
+let intelligenceRequest: AbortController | undefined;
+let narrativeRequest: AbortController | undefined;
 
 export const useFlowStore = create<FlowState>((set, get) => ({
   selectedIndex: 'NIFTY',
   setSelectedIndex: (index) => {
-    set({ selectedIndex: index, intelligence: null, narrative: null, error: null });
-    // Reset and fetch new data
-    get().fetchIntelligence();
+    if (index === get().selectedIndex) return;
+    get().reset();
+    set({ selectedIndex: index });
+    void get().fetchIntelligence();
   },
   
   isConnected: false,
@@ -64,15 +69,29 @@ export const useFlowStore = create<FlowState>((set, get) => ({
   isNarrativeLoading: false,
   error: null,
   clearError: () => set({ error: null }),
+  reset: () => {
+    intelligenceRequest?.abort();
+    narrativeRequest?.abort();
+    intelligenceRequest = undefined;
+    narrativeRequest = undefined;
+    set({
+      intelligence: null, narrative: null, error: null, brokerStatus: null, brokerError: null,
+      isLoading: false, isNarrativeLoading: false, isMarketClosed: false, isConnected: false,
+    });
+  },
   
   fetchIntelligence: async (isBackground = false) => {
+    if (intelligenceRequest) return;
     const { selectedIndex } = get();
+    const request = new AbortController();
+    intelligenceRequest = request;
     if (!isBackground) {
       set({ isLoading: true, error: null });
     }
     
     try {
-      const json = await api.get<any>(`/v1/flow/intelligence/${selectedIndex}`);
+      const json = await api.get<any>(`/v1/flow/intelligence/${selectedIndex}`, request.signal);
+      if (request.signal.aborted) return;
 
       if (json?.brokerStatus) {
         set({ brokerStatus: json.brokerStatus, brokerError: json.error || null });
@@ -98,6 +117,7 @@ export const useFlowStore = create<FlowState>((set, get) => ({
         set({ error: errorMsg });
       }
     } catch (err: any) {
+      if (request.signal.aborted) return;
       console.error('Failed to fetch intelligence', err);
       if (err?.brokerStatus) {
         set({ brokerStatus: err.brokerStatus, brokerError: err.message, error: err.message });
@@ -109,25 +129,33 @@ export const useFlowStore = create<FlowState>((set, get) => ({
         set({ error: err.message || 'Network error connecting to flow server' });
       }
     } finally {
-      if (!isBackground) {
-        set({ isLoading: false });
+      if (intelligenceRequest === request) {
+        intelligenceRequest = undefined;
+        if (!isBackground) set({ isLoading: false });
       }
     }
   },
   
   fetchNarrative: async () => {
+    if (narrativeRequest) return;
     const { selectedIndex } = get();
+    const request = new AbortController();
+    narrativeRequest = request;
     set({ isNarrativeLoading: true });
     
     try {
-      const json = await api.get<any>(`/v1/flow/narrative/${selectedIndex}`);
+      const json = await api.get<any>(`/v1/flow/narrative/${selectedIndex}`, request.signal);
+      if (request.signal.aborted) return;
       if (json?.success && json?.data) {
         set({ narrative: json.data });
       }
     } catch (err) {
-      console.error('Failed to fetch narrative', err);
+      if (!request.signal.aborted) console.error('Failed to fetch narrative', err);
     } finally {
-      set({ isNarrativeLoading: false });
+      if (narrativeRequest === request) {
+        narrativeRequest = undefined;
+        set({ isNarrativeLoading: false });
+      }
     }
   }
 }));

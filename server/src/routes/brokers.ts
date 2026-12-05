@@ -5,6 +5,8 @@ import { brokerAdapterRegistry } from '../lib/brokers/BrokerAdapterRegistry';
 import { lockService } from '../services/lockService';
 import { createNotification } from '../services/notificationService';
 import { flowDataWorker } from '../flow/workers/FlowDataWorker';
+import { decryptSecret, protectBrokerField } from '../lib/crypto';
+import { resolveEffectiveRulesForUser } from '../services/orgRuleService';
 
 const router = Router();
 
@@ -86,12 +88,12 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response): Promise<
 
     const dbData = {
       accountAlias:  accountAlias  || null,
-      apiKey,
-      apiSecret:    apiSecret || null,
+      apiKey:       protectBrokerField(apiKey),
+      apiSecret:    protectBrokerField(apiSecret),
       clientId:     clientId  || null,
-      metadata:     resolvedMetadata || null,
-      accessToken:  accessToken  || null,
-      refreshToken: refreshToken || null,
+      metadata:     protectBrokerField(resolvedMetadata),
+      accessToken:  protectBrokerField(accessToken),
+      refreshToken: protectBrokerField(refreshToken),
       isActive:     true,
     };
 
@@ -157,7 +159,7 @@ router.patch('/:broker/token', authenticate, async (req: AuthRequest, res: Respo
 
     await prisma.brokerConnection.update({
       where: { id: conn.id },
-      data: { apiKey, isActive: true },
+      data: { apiKey: protectBrokerField(apiKey), isActive: true },
     });
     if (broker === 'dhan') {
       flowDataWorker.reloadProvider().catch(err => console.error('[Brokers] Flow provider reload error:', err));
@@ -199,29 +201,41 @@ router.post('/sync/:broker', authenticate, async (req: AuthRequest, res: Respons
     if (!conn) return res.status(404).json({ error: 'Broker connection not found' });
     if (!conn.apiKey) return res.status(400).json({ error: 'API Key missing for broker' });
 
-    // ── Load personal trading rules (used by discipline engine in adapters) ─
-    const userRules = await prisma.tradingRule.findUnique({ where: { userId: req.userId! } });
-    const personalRules = userRules ? {
-      windowStart:        userRules.windowStart,
-      windowEnd:          userRules.windowEnd,
-      maxTradesPerDay:    userRules.maxTradesPerDay,
-      maxDailyLoss:       userRules.maxDailyLoss ? parseFloat(String(userRules.maxDailyLoss)) : null,
-      maxLossPerTrade:    userRules.maxLossPerTrade ? parseFloat(String(userRules.maxLossPerTrade)) : null,
-      allowedInstruments: userRules.allowedInstruments,
-      allowedMarkets:     userRules.allowedMarkets,
-    } : null;
+    // ── Load effective trading rules (clamped by BatchRuleTemplate when in org) ─
+    const { effective, personal } = await resolveEffectiveRulesForUser(req.userId!, req.orgId);
+    const hasRules = Boolean(
+      personal ||
+      effective.maxTradesPerDay !== null ||
+      effective.maxDailyLoss !== null ||
+      effective.maxLossPerTrade !== null ||
+      effective.windowStart ||
+      effective.windowEnd ||
+      effective.allowedInstruments.length > 0 ||
+      effective.allowedMarkets.length > 0,
+    );
+    const personalRules = hasRules
+      ? {
+          windowStart: effective.windowStart,
+          windowEnd: effective.windowEnd,
+          maxTradesPerDay: effective.maxTradesPerDay,
+          maxDailyLoss: effective.maxDailyLoss,
+          maxLossPerTrade: effective.maxLossPerTrade,
+          allowedInstruments: effective.allowedInstruments,
+          allowedMarkets: effective.allowedMarkets,
+        }
+      : null;
 
-    // ── Dispatch to adapter ───────────────────────────────────────────────
+    // ── Dispatch to adapter (decrypt credentials in memory only) ──────────
     const syncResult = await adapter.sync({
       conn: {
         id:           conn.id,
         broker:       conn.broker,
         clientId:     conn.clientId,
-        apiKey:       conn.apiKey,
-        apiSecret:    conn.apiSecret,
-        accessToken:  conn.accessToken,
-        refreshToken: conn.refreshToken,
-        metadata:     conn.metadata,
+        apiKey:       decryptSecret(conn.apiKey),
+        apiSecret:    decryptSecret(conn.apiSecret),
+        accessToken:  decryptSecret(conn.accessToken),
+        refreshToken: decryptSecret(conn.refreshToken),
+        metadata:     decryptSecret(conn.metadata),
         lastSyncedAt: conn.lastSyncedAt,
       },
       userId:        req.userId!,
@@ -234,56 +248,13 @@ router.post('/sync/:broker', authenticate, async (req: AuthRequest, res: Respons
       return res.status(401).json({ error: 'Session expired. Please update your access token in Settings.', needsReauth: true });
     }
 
-    // If the adapter silently refreshed tokens (e.g. Angel One TOTP re-auth), persist them.
-    if (syncResult.updatedTokens) {
-      await prisma.brokerConnection.update({
-        where: { id: conn.id },
-        data: {
-          ...(syncResult.updatedTokens.accessToken  ? { accessToken:  syncResult.updatedTokens.accessToken  } : {}),
-          ...(syncResult.updatedTokens.refreshToken ? { refreshToken: syncResult.updatedTokens.refreshToken } : {}),
-          isActive: true,
-        },
-      });
+    const { tradesToInsert, tradesToUpdate, updatedTokens } = syncResult;
+    if (tradesToInsert.some((trade) => !trade.brokerOrderKey)) {
+      return res.status(502).json({ error: 'The broker returned trades without stable identifiers. No trades were changed.' });
     }
 
-    const { tradesToInsert, tradesToUpdate, fetchedDates = [] } = syncResult;
-
-    // ── Atomic Persist Inside Transaction ─────────────────────────────────
-    // Deletes and inserts occur in the SAME transaction.
-    // If anything fails, changes roll back completely with ZERO data loss.
+    // Preserve row IDs, notes and linked records. A broker response only changes rows it identifies.
     await prisma.$transaction(async (tx) => {
-      // 1. Date-scoped delete of previously synced trades for the fetched date range.
-      //    Uses fetchedDates from the adapter if available, otherwise falls back to
-      //    today's date for brokers that only return same-day data.
-      if (fetchedDates.length > 0) {
-        for (const dateStr of fetchedDates) {
-          await tx.$executeRaw`
-            DELETE FROM trades
-            WHERE user_id = ${req.userId!}::uuid
-              AND broker = ${broker}
-              AND source = 'broker_sync'
-              AND (date AT TIME ZONE 'Asia/Kolkata')::date = ${dateStr}::date
-          `;
-        }
-      } else if (forceFullSync) {
-        // Full sync requested but adapter returned zero fetchedDates — wipe all synced trades.
-        await tx.trade.deleteMany({
-          where: { userId: req.userId!, broker, source: 'broker_sync' },
-        });
-      } else {
-        // Incremental sync with no date range (same-day trade book style, e.g. Angel One).
-        // Delete only today's synced trades to prevent stale duplicates.
-        const todayStr = new Date().toISOString().split('T')[0];
-        await tx.$executeRaw`
-          DELETE FROM trades
-          WHERE user_id = ${req.userId!}::uuid
-            AND broker = ${broker}
-            AND source = 'broker_sync'
-            AND (date AT TIME ZONE 'Asia/Kolkata')::date = ${todayStr}::date
-        `;
-      }
-
-      // 2. Batch insert/upsert new trades
       if (tradesToInsert.length > 0) {
         const batchSize = 25;
         for (let i = 0; i < tradesToInsert.length; i += batchSize) {
@@ -292,70 +263,68 @@ router.post('/sync/:broker', authenticate, async (req: AuthRequest, res: Respons
             const { dbId, _ruleViolations, brokerOrderKey, ...rest } = t;
             const data = { ...rest, disciplineScore: rest.disciplineScore ?? null };
 
-            if (brokerOrderKey) {
-              // Pre-serialize JSON fields: Prisma $executeRaw passes JS arrays as
-              // PostgreSQL array literals {a,b} which ::jsonb rejects (22P02).
-              // JSON.stringify → plain string → ::jsonb cast works correctly.
-              const reasonsJson  = data.disciplineReasons  != null ? JSON.stringify(data.disciplineReasons)  : null;
-              const signalsJson  = data.disciplineSignals  != null ? JSON.stringify(data.disciplineSignals)  : null;
+            // Pre-serialize JSON fields: Prisma $executeRaw passes JS arrays as
+            // PostgreSQL array literals {a,b} which ::jsonb rejects (22P02).
+            // JSON.stringify → plain string → ::jsonb cast works correctly.
+            const reasonsJson  = data.disciplineReasons  != null ? JSON.stringify(data.disciplineReasons)  : null;
+            const signalsJson  = data.disciplineSignals  != null ? JSON.stringify(data.disciplineSignals)  : null;
 
-              return tx.$executeRaw`
-                INSERT INTO trades (
-                  id, user_id, broker, broker_trade_id, broker_order_key,
-                  date, exit_time, is_carry_forward, symbol, market, instrument_type,
-                  direction, entry_price, exit_price, quantity, pnl, charges, net_pnl,
-                  status, source, created_at, updated_at,
-                  discipline_score, discipline_raw_score, confidence,
-                  trading_style, is_manual_override, discipline_version,
-                  discipline_reasons, discipline_signals, computed_at, manual_score,
-                  tags, mistakes
-                ) VALUES (
-                  gen_random_uuid(), ${data.userId}::uuid, ${data.broker},
-                  ${data.brokerTradeId ?? null}, ${brokerOrderKey},
-                  ${data.date}, ${data.exitTime ?? null}, ${data.isCarryForward ?? false},
-                  ${data.symbol}, ${data.market}, ${data.instrumentType},
-                  ${data.direction ?? null},
-                  ${data.entryPrice ?? null}::numeric, ${data.exitPrice ?? null}::numeric,
-                  ${data.quantity ?? null}::numeric, ${data.pnl ?? null}::numeric,
-                  ${data.charges ?? null}::numeric, ${data.netPnl ?? null}::numeric,
-                  ${data.status ?? 'OPEN'}, ${data.source ?? 'broker_sync'}, NOW(), NOW(),
-                  ${data.disciplineScore ?? null}, ${data.disciplineRawScore ?? null},
-                  ${data.confidence ?? null}, ${data.tradingStyle ?? null},
-                  ${data.isManualOverride ?? false}, ${data.disciplineVersion ?? 1},
-                  ${reasonsJson}::jsonb,
-                  ${signalsJson}::jsonb,
-                  ${data.computedAt ?? null}, ${data.manualScore ?? null},
-                  ARRAY[]::text[], ARRAY[]::text[]
-                )
-                ON CONFLICT (user_id, broker, broker_order_key) WHERE broker_order_key IS NOT NULL
-                DO UPDATE SET
-                  exit_price          = EXCLUDED.exit_price,
-                  exit_time           = EXCLUDED.exit_time,
-                  is_carry_forward    = EXCLUDED.is_carry_forward,
-                  quantity            = EXCLUDED.quantity,
-                  pnl                 = EXCLUDED.pnl,
-                  charges             = EXCLUDED.charges,
-                  net_pnl             = EXCLUDED.net_pnl,
-                  status              = EXCLUDED.status,
-                  discipline_score    = EXCLUDED.discipline_score,
-                  discipline_reasons  = EXCLUDED.discipline_reasons,
-                  discipline_signals  = EXCLUDED.discipline_signals,
-                  computed_at         = EXCLUDED.computed_at,
-                  updated_at          = NOW()
-              `;
-            } else {
-              return tx.trade.create({ data: data as any });
-            }
+            return tx.$executeRaw`
+              INSERT INTO trades (
+                id, user_id, organization_id, broker, broker_trade_id, broker_order_key,
+                date, exit_time, is_carry_forward, symbol, market, instrument_type,
+                direction, entry_price, exit_price, quantity, pnl, charges, net_pnl,
+                status, source, created_at, updated_at,
+                discipline_score, discipline_raw_score, confidence,
+                trading_style, is_manual_override, discipline_version,
+                discipline_reasons, discipline_signals, computed_at, manual_score,
+                tags, mistakes
+              ) VALUES (
+                gen_random_uuid(), ${req.userId!}::uuid, ${req.orgId ?? null}::uuid, ${broker},
+                ${data.brokerTradeId ?? null}, ${brokerOrderKey},
+                ${data.date}, ${data.exitTime ?? null}, ${data.isCarryForward ?? false},
+                ${data.symbol}, ${data.market}, ${data.instrumentType},
+                ${data.direction ?? null},
+                ${data.entryPrice ?? null}::numeric, ${data.exitPrice ?? null}::numeric,
+                ${data.quantity ?? null}::numeric, ${data.pnl ?? null}::numeric,
+                ${data.charges ?? null}::numeric, ${data.netPnl ?? null}::numeric,
+                ${data.status ?? 'OPEN'}, 'broker_sync', NOW(), NOW(),
+                ${data.disciplineScore ?? null}, ${data.disciplineRawScore ?? null},
+                ${data.confidence ?? null}, ${data.tradingStyle ?? null},
+                ${data.isManualOverride ?? false}, ${data.disciplineVersion ?? 1},
+                ${reasonsJson}::jsonb,
+                ${signalsJson}::jsonb,
+                ${data.computedAt ?? null}, ${data.manualScore ?? null},
+                ARRAY[]::text[], ARRAY[]::text[]
+              )
+              ON CONFLICT (user_id, broker, broker_order_key) WHERE broker_order_key IS NOT NULL
+              DO UPDATE SET
+                entry_price         = EXCLUDED.entry_price,
+                exit_price          = EXCLUDED.exit_price,
+                exit_time           = EXCLUDED.exit_time,
+                is_carry_forward    = EXCLUDED.is_carry_forward,
+                quantity            = EXCLUDED.quantity,
+                pnl                 = EXCLUDED.pnl,
+                charges             = EXCLUDED.charges,
+                net_pnl             = EXCLUDED.net_pnl,
+                status              = EXCLUDED.status,
+                discipline_score    = CASE WHEN trades.is_manual_override THEN trades.discipline_score ELSE EXCLUDED.discipline_score END,
+                discipline_reasons  = EXCLUDED.discipline_reasons,
+                discipline_signals  = EXCLUDED.discipline_signals,
+                computed_at         = EXCLUDED.computed_at,
+                updated_at          = NOW()
+              WHERE trades.source = 'broker_sync'
+                AND trades.organization_id IS NOT DISTINCT FROM EXCLUDED.organization_id
+            `;
           }));
         }
       }
 
-      // 3. Update partially-closed positions
       for (const t of tradesToUpdate) {
         if (!t.dbId) continue;
         const { dbId, ...rest } = t;
-        await tx.trade.update({
-          where: { id: dbId },
+        await tx.trade.updateMany({
+          where: { id: dbId, userId: req.userId!, organizationId: req.orgId ?? null, broker, source: 'broker_sync' },
           data: {
             exitPrice: rest.exitPrice,
             quantity:  rest.quantity,
@@ -367,6 +336,16 @@ router.post('/sync/:broker', authenticate, async (req: AuthRequest, res: Respons
           },
         });
       }
+
+      await tx.brokerConnection.update({
+        where: { id: conn.id },
+        data: {
+          lastSyncedAt: new Date(),
+          isActive: true,
+          ...(updatedTokens?.accessToken ? { accessToken: protectBrokerField(updatedTokens.accessToken) } : {}),
+          ...(updatedTokens?.refreshToken ? { refreshToken: protectBrokerField(updatedTokens.refreshToken) } : {}),
+        },
+      });
     }, { maxWait: 15000, timeout: 60000 });
 
     // ── Invalidate Caches & Update Coach Memory ────────────────────────────
@@ -386,18 +365,13 @@ router.post('/sync/:broker', authenticate, async (req: AuthRequest, res: Respons
       }
     }
 
-    await prisma.brokerConnection.update({
-      where: { id: conn.id },
-      data: { lastSyncedAt: new Date(), isActive: true },
-    });
-
     const total = tradesToInsert.length + tradesToUpdate.length;
     await createNotification({
       userId: req.userId!,
       title:  'Trade Sync Completed',
       description: `Synced ${total} trade${total !== 1 ? 's' : ''} from ${broker.toUpperCase()}.`,
       category: 'Trading', priority: 'Success',
-      actionLabel: 'View Trades', actionUrl: '/app/journal',
+      actionLabel: 'View trades', actionUrl: '/app/trades',
     });
 
     res.json({ success: true, count: total });

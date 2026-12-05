@@ -1,150 +1,174 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Check, Loader2 } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { useAuthStore } from '../../stores/authStore';
 import { useRazorpayCheckout } from '../../hooks/useRazorpayCheckout';
+import { formatNumber } from '../../utils/currency';
 import { toast } from 'sonner';
-import { Section, btnPrimary, btnSecondary, textLink } from './MarketingBits';
+import { Section, btnPrimary, btnSecondary, journalSignupLabel, textLink } from './MarketingBits';
 
-export default function PricingSection() {
-  const [annualBilling, setAnnualBilling] = useState(true);
+const billingOptions = [
+  { label: 'Monthly', cycle: 'monthly', period: 'for monthly access' },
+  { label: 'Yearly', cycle: 'annual', period: 'billed yearly' },
+] as const;
+type BillingCycle = (typeof billingOptions)[number]['cycle'];
+
+const plans = [
+  {
+    name: 'Starter',
+    prices: null,
+    desc: 'Build a journal and make session review a habit.',
+    cta: journalSignupLabel,
+    features: [
+      'Broker imports and manual trade entry',
+      'Net P&L and setup analytics',
+      '1 Lunar AI chat message a day',
+    ],
+  },
+  {
+    name: 'PRO',
+    prices: { monthly: 1499, annualMonthlyRate: 1199 },
+    desc: 'Run a longer debrief with Lunar AI.',
+    cta: 'Choose PRO',
+    features: [
+      'Trade journal and session analytics',
+      '3 Lunar AI chat messages a day',
+    ],
+  },
+  {
+    name: 'ELITE',
+    prices: { monthly: 3999, annualMonthlyRate: 3199 },
+    desc: 'Ask more questions as you work through each session.',
+    cta: 'Choose ELITE',
+    features: [
+      'Trade journal and session analytics',
+      '5 Lunar AI chat messages a day',
+    ],
+  },
+] as const;
+type PlanName = (typeof plans)[number]['name'];
+
+export default function PricingSection({ showCompareLink = true }: { showCompareLink?: boolean }) {
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>('annual');
+  const yearly = billingCycle === 'annual';
+  const [pendingPlan, setPendingPlan] = useState<Exclude<PlanName, 'Starter'> | null>(null);
+  const [confirmedPlan, setConfirmedPlan] = useState<string | null>(null);
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
 
   const { openCheckout, isLoading: isCheckoutLoading } = useRazorpayCheckout({
     onSuccess: (plan) => {
-      toast.success(`Welcome to RiskRule ${plan}`, {
-        description: 'Your plan has been activated. Redirecting to your dashboard.',
-      });
-      useAuthStore.getState().initialize();
-      setTimeout(() => navigate('/app'), 2000);
+      setPendingPlan(null);
+      setConfirmedPlan(plan);
+      void useAuthStore.getState().initialize();
     },
     onFailure: (error) => {
+      setPendingPlan(null);
       if (error !== 'Payment cancelled') {
         toast.error('Payment failed', { description: error });
       }
     },
   });
 
-  const handlePlanCTA = (planName: string) => {
+  const handlePlanCTA = (planName: PlanName) => {
     if (planName === 'Starter' || !user) {
       navigate('/signup');
       return;
     }
-    const planType = planName as 'PRO' | 'ELITE';
-    openCheckout(planType, annualBilling ? 'annual' : 'monthly');
+    if (isCheckoutLoading) return;
+    setConfirmedPlan(null);
+    setPendingPlan(planName);
+    void openCheckout(planName, billingCycle);
   };
-
-  const plans = [
-    {
-      name: 'Starter',
-      price: '₹0',
-      period: 'a month',
-      desc: 'Journaling and expectancy analytics for developing traders.',
-      cta: 'Get started free',
-      popular: false,
-      features: [
-        'Broker sync, 1 connection',
-        'R:R expectancy calculations',
-        '30-day performance ledger',
-        'Setup attribution tags',
-      ],
-    },
-    {
-      name: 'PRO',
-      price: annualBilling ? '₹1,199' : '₹1,499',
-      period: annualBilling ? 'a month, billed yearly' : 'a month',
-      desc: 'The full discipline workstation for funded prop accounts.',
-      cta: 'Choose PRO',
-      popular: true,
-      features: [
-        'Unlimited broker connections',
-        'AI trading coach',
-        'Voice playback for coach responses',
-        'Daily loss limit tracking',
-        'Economic calendar and volatility alerts',
-        'CSV exports for accounting',
-        'Broker sync through webhooks',
-      ],
-    },
-    {
-      name: 'ELITE',
-      price: annualBilling ? '₹3,199' : '₹3,999',
-      period: annualBilling ? 'a month, billed yearly' : 'a month',
-      desc: 'For multi-account desks and proprietary evaluation firms.',
-      cta: 'Choose ELITE',
-      popular: false,
-      features: [
-        'Everything in PRO',
-        'Voice co-pilot with custom personas',
-        'Multi-account copy ledgers',
-        'Strategy alert webhooks and API access',
-        'A dedicated desk architect',
-        'Priority support',
-      ],
-    },
-  ];
 
   return (
     <Section
       id="pricing"
-      title="Priced to pay for itself on one avoided mistake"
-      lead="Change or cancel your plan at any time, with no termination fees."
+      title="Start free. Choose how much review you need."
+      lead="Start with the journal. Choose a paid plan for more Lunar AI chat messages."
+      align="center"
     >
-      {/* Billing toggle */}
-      <div className="mb-8 flex items-center gap-4">
-        <div role="group" aria-label="Billing period" className="flex gap-1 rounded-xl bg-surface-1 p-1">
-          {[
-            { label: 'Monthly', value: false },
-            { label: 'Yearly', value: true },
-          ].map(opt => (
+      <div className="mb-8 flex justify-center">
+        <div role="group" aria-label="Billing period" className="relative grid grid-cols-2 rounded-xl border border-primary/10 bg-surface-1 p-1">
+          <span
+            aria-hidden="true"
+            className={cn(
+              'pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg border border-primary/10 bg-surface shadow-xs motion-safe:transition-transform motion-safe:duration-300 motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)]',
+              yearly && 'translate-x-full',
+            )}
+          />
+          {billingOptions.map(option => (
             <button
-              key={opt.label}
-              onClick={() => setAnnualBilling(opt.value)}
-              aria-pressed={annualBilling === opt.value}
+              key={option.cycle}
+              type="button"
+              onClick={() => setBillingCycle(option.cycle)}
+              aria-pressed={billingCycle === option.cycle}
+              disabled={isCheckoutLoading}
               className={cn(
-                'h-8 rounded-lg px-4 text-[13px] font-semibold transition-colors duration-150',
-                annualBilling === opt.value
-                  ? 'bg-primary text-inverse shadow-xs'
-                  : 'text-secondary '
+                'relative min-h-11 rounded-lg px-5 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default',
+                billingCycle === option.cycle ? 'text-accent' : 'text-secondary hover:text-primary',
               )}
             >
-              {opt.label}
+              {option.label}
             </button>
           ))}
         </div>
-        <span className="rounded-full bg-[var(--brand-green)]/15 px-2.5 py-1 text-[12px] font-semibold text-success">Yearly saves 20%</span>
       </div>
+      {confirmedPlan && <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-success/30 bg-surface p-4">
+        <p role="status" className="flex items-center gap-2 text-sm font-medium text-primary"><Check size={18} className="text-success" aria-hidden="true" />{confirmedPlan} is active</p>
+        <Link to="/app" className={textLink}>Open dashboard <ArrowRight size={16} aria-hidden="true" /></Link>
+      </div>}
 
-      {/* Plans */}
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-3 md:items-stretch">
+      <div className="mx-auto grid max-w-lg gap-4 lg:max-w-none lg:grid-cols-3 lg:gap-5">
         {plans.map(plan => {
-          const busy = isCheckoutLoading && plan.name !== 'Starter';
-          const dark = plan.popular;
+          const { prices } = plan;
+          const monthlyAmount = `₹${formatNumber(prices?.monthly ?? 0)}`;
+          const annualMonthlyAmount = prices ? `₹${formatNumber(prices.annualMonthlyRate)}` : null;
+          const annualPeriod = prices ? `₹${formatNumber(prices.annualMonthlyRate * 12)} ${billingOptions[1].period}` : null;
+          const priceAnnouncement = prices
+            ? yearly
+              ? `${annualMonthlyAmount} per month, ${annualPeriod}`
+              : `${monthlyAmount} ${billingOptions[0].period}`
+            : '₹0 a month';
+          const busy = isCheckoutLoading && pendingPlan === plan.name;
+          const dark = plan.name === 'PRO';
           return (
             <article
               key={plan.name}
               className={cn(
-                'relative flex flex-col justify-between rounded-2xl border p-7 transition-shadow duration-200',
+                'flex min-w-0 flex-col rounded-2xl border p-6 shadow-card lg:p-8',
                 dark
-                  ? 'ink border-white/10 shadow-[0_30px_70px_-30px_rgb(15_23_42/0.6)] md:-my-3 md:py-10'
-                  : 'border-primary/10 bg-surface shadow-card hover:shadow-card-hover'
+                  ? 'ink border-white/10'
+                  : 'border-primary/10 bg-surface'
               )}
             >
-              <div>
-                <div className="flex items-center justify-between">
-                  <h3 className={cn('font-display text-[22px] font-semibold tracking-tight', dark ? 'text-white' : 'text-primary')}>{plan.name}</h3>
-                  {dark && (
-                    <span className="rounded-full bg-[var(--brand-green)] px-2.5 py-1 text-[12px] font-semibold text-[#0F172A]">Most popular</span>
-                  )}
-                </div>
-                <p className={cn('mt-2 min-h-12 text-[15px] leading-6', dark ? 'text-slate-300' : 'text-secondary')}>{plan.desc}</p>
+              <div className="flex-1">
+                <h3 className={cn('font-display text-xl font-semibold tracking-tight', dark ? 'text-white' : 'text-primary')}>{plan.name}</h3>
+                <p className={cn('mt-2 text-pretty text-base lg:min-h-12', dark ? 'text-slate-300' : 'text-secondary')}>{plan.desc}</p>
 
-                <p className={cn('mt-6 border-b pb-6', dark ? 'ink-line' : 'border-primary/10')}>
-                  <span className={cn('block font-mono-stat text-[40px] font-medium leading-none tracking-tight', dark ? 'text-white' : 'text-primary')}>{plan.price}</span>
-                  <span className={cn('mt-2 block text-[13px]', dark ? 'text-slate-400' : 'text-tertiary')}>{plan.period}</span>
-                </p>
+                <div className={cn('mt-6 border-b pb-5', dark ? 'ink-line' : 'border-primary/10')}>
+                  <p aria-live="polite" aria-atomic="true" className="sr-only">
+                    {plan.name} {priceAnnouncement}
+                  </p>
+                  <div aria-hidden="true" className="h-16 select-none overflow-hidden">
+                    <div className={cn(prices && 'motion-safe:transition-transform motion-safe:duration-300 motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)]', prices && yearly && '-translate-y-1/2')}>
+                      {(prices ? billingOptions : [{ cycle: 'free', period: 'a month' }] as const).map(option => (
+                        <div key={option.cycle} className="h-16">
+                          <span className={cn('block font-mono-stat text-4xl font-medium tracking-tight tabular-nums', dark ? 'text-white' : 'text-primary')}>
+                            {option.cycle === 'annual' ? annualMonthlyAmount : monthlyAmount}
+                            {option.cycle === 'annual' && (
+                              <span className="ml-2 text-sm font-medium text-slate-300">/ month</span>
+                            )}
+                          </span>
+                          <span className={cn('mt-1 block text-sm', dark ? 'text-slate-400' : 'text-tertiary')}>
+                            {option.cycle === 'annual' ? annualPeriod : option.period}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
 
                 <ul className="mt-6 flex flex-col gap-3">
                   {plan.features.map(feat => (
@@ -161,25 +185,26 @@ export default function PricingSection() {
                 </ul>
               </div>
 
-              <button
+              <button type="button"
                 onClick={() => handlePlanCTA(plan.name)}
-                disabled={busy}
-                className={cn('mt-8 w-full disabled:opacity-60', plan.popular ? btnPrimary : btnSecondary)}
+                disabled={isCheckoutLoading && plan.name !== 'Starter'}
+                aria-busy={busy}
+                className={cn('mt-6 w-full disabled:opacity-60', dark ? btnPrimary : btnSecondary)}
               >
                 {busy && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
-                {plan.cta}
+                {busy ? 'Complete checkout' : plan.cta}
               </button>
             </article>
           );
         })}
       </div>
 
-      <div className="mt-8">
+      {showCompareLink && <div className="mt-8 text-center">
         <Link to="/pricing" className={textLink}>
           Compare plans in detail
           <ArrowRight size={16} strokeWidth={2} />
         </Link>
-      </div>
+      </div>}
     </Section>
   );
 }

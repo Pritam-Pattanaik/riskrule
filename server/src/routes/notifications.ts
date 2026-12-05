@@ -1,23 +1,17 @@
-import { Router, Request, Response } from 'express';
+import { Router, Response } from 'express';
 import { prisma } from '../db';
 import { addClient, createNotification, NotificationCategory, NotificationPriority } from '../services/notificationService';
-import { authenticate } from '../middleware/auth';
+import { authenticate, type AuthRequest } from '../middleware/auth';
+import { openAuthenticatedStream } from '../lib/authenticatedStream';
 
 const router = Router();
 
 // 1. SSE Stream Endpoint
-router.get('/stream', authenticate, (req: Request, res: Response) => {
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  res.flushHeaders();
-
-  const userId = (req as any).userId;
-  
+router.get('/stream', authenticate, (req: AuthRequest, res: Response) => {
+  if (!openAuthenticatedStream(res, req.authExpiresAt)) return;
+  addClient(req.userId!, res);
   // Send an initial connected event so client knows it's alive
   res.write(`event: connected\ndata: ${JSON.stringify({ status: 'connected' })}\n\n`);
-
-  addClient(userId, req, res);
 });
 
 // 2. Fetch Notifications

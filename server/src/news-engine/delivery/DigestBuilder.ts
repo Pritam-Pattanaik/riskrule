@@ -145,7 +145,7 @@ export function startDigestBuilder(): void {
       buildDigest('PRE_MARKET').catch(err =>
         logger.error(`[DigestBuilder] PRE_MARKET failed: ${err.message}`)
       );
-    })
+    }, { timezone: DIGEST_SCHEDULE.TIME_ZONE })
   );
 
   // EOD digest: 4:00 PM IST (10:30 UTC Mon–Fri)
@@ -154,7 +154,7 @@ export function startDigestBuilder(): void {
       buildDigest('EOD').catch(err =>
         logger.error(`[DigestBuilder] EOD failed: ${err.message}`)
       );
-    })
+    }, { timezone: DIGEST_SCHEDULE.TIME_ZONE })
   );
 
   logger.info('[DigestBuilder] Scheduled pre-market (7:30 AM IST) + EOD (4:00 PM IST) digests');

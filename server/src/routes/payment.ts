@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from '../db';
-import { authenticate, AuthRequest } from '../middleware/auth';
+import { authenticate, authenticateAccountRecovery, AuthRequest } from '../middleware/auth';
 import { logger } from '../lib/logger';
 import {
   getRazorpay,
@@ -12,8 +12,22 @@ import {
   PlanType,
   BillingCycle,
 } from '../lib/razorpay';
-import { settleCapturedPayment, expireLapsedSubscriptions } from '../services/billing';
+import {
+  settleCapturedPayment,
+  expireLapsedSubscriptions,
+  settleOrgCapturedPayment,
+  expireLapsedOrgSubscriptions,
+} from '../services/billing';
 import { config } from '../config/env';
+import { requireOrgRoles } from '../middleware/orgAccess';
+import {
+  ORG_PLAN_CONFIG,
+  OrgBillingCycle,
+  OrgPlanType,
+  computeOrgPlanQuote,
+  computeProratedSeatTopUp,
+  isValidOrgPlanType,
+} from '../lib/orgBilling';
 
 const router = Router();
 
@@ -154,6 +168,16 @@ router.post('/verify', authenticate, async (req: AuthRequest, res: Response): Pr
       return;
     }
 
+    const received = await getRazorpay().payments.fetch(razorpay_payment_id);
+    if (received.order_id !== razorpay_order_id || received.amount !== payment.amount || received.currency !== payment.currency) {
+      res.status(400).json({ error: 'Payment does not match the order' });
+      return;
+    }
+    if (received.status !== 'captured') {
+      res.status(409).json({ error: 'Payment capture is pending. Check your billing status shortly.' });
+      return;
+    }
+
     // Atomic: claims this payment exactly once, then activates plan + subscription + commission.
     // Safe against verify/webhook races and replays.
     const result = await settleCapturedPayment({
@@ -221,28 +245,50 @@ router.post('/webhook', async (req: Request, res: Response): Promise<void> => {
 
         // Never trust payload "notes": resolve user + plan from OUR order record.
         const payment = await (prisma as any).payment.findFirst({ where: { razorpayOrderId } });
-        if (!payment) {
-          logger.warn(`[Webhook] payment.captured for unknown order ${razorpayOrderId} — ignoring`);
-          break;
-        }
+        if (payment) {
+          // The captured amount/currency must match what we asked Razorpay to charge.
+          if (paymentEntity.amount !== payment.amount || (paymentEntity.currency || 'INR') !== payment.currency) {
+            logger.error(
+              `[Webhook] AMOUNT MISMATCH order=${razorpayOrderId}: expected ${payment.amount} ${payment.currency}, got ${paymentEntity.amount} ${paymentEntity.currency}`,
+            );
+            break;
+          }
 
-        // The captured amount/currency must match what we asked Razorpay to charge.
-        if (paymentEntity.amount !== payment.amount || (paymentEntity.currency || 'INR') !== payment.currency) {
-          logger.error(
-            `[Webhook] AMOUNT MISMATCH order=${razorpayOrderId}: expected ${payment.amount} ${payment.currency}, got ${paymentEntity.amount} ${paymentEntity.currency}`,
+          const result = await settleCapturedPayment({
+            paymentId: payment.id,
+            razorpayPaymentId,
+            source: 'webhook',
+          });
+          logger.info(
+            result.activated
+              ? `[Webhook] Plan activated via webhook: user=${payment.userId}, plan=${payment.planType}`
+              : `[Webhook] Payment ${razorpayPaymentId} already processed — skipping`,
           );
           break;
         }
 
-        const result = await settleCapturedPayment({
-          paymentId: payment.id,
+        const orgPayment = await prisma.orgPayment.findFirst({ where: { razorpayOrderId } });
+        if (!orgPayment) {
+          logger.warn(`[Webhook] payment.captured for unknown order ${razorpayOrderId} — ignoring`);
+          break;
+        }
+
+        if (paymentEntity.amount !== orgPayment.amount || (paymentEntity.currency || 'INR') !== orgPayment.currency) {
+          logger.error(
+            `[Webhook] ORG AMOUNT MISMATCH order=${razorpayOrderId}: expected ${orgPayment.amount} ${orgPayment.currency}, got ${paymentEntity.amount} ${paymentEntity.currency}`,
+          );
+          break;
+        }
+
+        const orgResult = await settleOrgCapturedPayment({
+          orgPaymentId: orgPayment.id,
           razorpayPaymentId,
           source: 'webhook',
         });
         logger.info(
-          result.activated
-            ? `[Webhook] Plan activated via webhook: user=${payment.userId}, plan=${payment.planType}`
-            : `[Webhook] Payment ${razorpayPaymentId} already processed — skipping`,
+          orgResult.requiresReview ? `[Webhook] Org payment ${razorpayPaymentId} recorded for review` : orgResult.activated
+            ? `[Webhook] Org plan activated via webhook: org=${orgPayment.organizationId}, seats=${orgResult.seatLimit}`
+            : `[Webhook] Org payment ${razorpayPaymentId} already processed — skipping`,
         );
         break;
       }
@@ -255,6 +301,17 @@ router.post('/webhook', async (req: Request, res: Response): Promise<void> => {
         const failedPayment = paymentEntity.order_id
           ? await (prisma as any).payment.findFirst({ where: { razorpayOrderId: paymentEntity.order_id } })
           : null;
+        if (!failedPayment && paymentEntity.order_id) {
+          const failedOrgPayment = await prisma.orgPayment.findFirst({
+            where: { razorpayOrderId: paymentEntity.order_id },
+          });
+          if (failedOrgPayment && failedOrgPayment.status !== 'captured') {
+            await prisma.orgPayment.updateMany({
+              where: { id: failedOrgPayment.id, status: { not: 'captured' } },
+              data: { status: 'failed' },
+            });
+          }
+        }
         const userId: string | undefined = failedPayment?.userId;
 
         // A late "failed" attempt must never overwrite an already captured payment.
@@ -416,6 +473,326 @@ router.post('/cancel', authenticate, async (req: AuthRequest, res: Response): Pr
   } catch (err: any) {
     logger.error('[Payment] Cancel error:', err);
     res.status(500).json({ error: 'Failed to cancel subscription' });
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Organization Seat-Based Billing Routes
+// ═══════════════════════════════════════════════════════════════════════════════
+
+// GET /api/payment/org/plans — Server-authoritative org plan catalog
+router.get('/org/plans', (_req: Request, res: Response): void => {
+  res.json({ plans: ORG_PLAN_CONFIG, currency: 'INR' });
+});
+
+// POST /api/payment/org/create-order — Purchase or renew an org seat pack (ORG_OWNER only)
+router.post('/org/create-order', authenticateAccountRecovery, requireOrgRoles(['ORG_OWNER']), async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    if (!isRazorpayConfigured()) {
+      res.status(503).json({ error: 'Payments are temporarily unavailable' });
+      return;
+    }
+
+    const { planType, billingCycle, seatCount } = req.body as {
+      planType?: string;
+      billingCycle?: string;
+      seatCount?: number;
+    };
+
+    if (!planType || !isValidOrgPlanType(planType)) {
+      res.status(400).json({ error: 'Invalid organization planType.' });
+      return;
+    }
+    if (!billingCycle || !['monthly', 'annual'].includes(billingCycle)) {
+      res.status(400).json({ error: 'Invalid billingCycle. Must be monthly or annual.' });
+      return;
+    }
+
+    let quote;
+    try {
+      quote = computeOrgPlanQuote(planType, billingCycle as OrgBillingCycle, Number(seatCount));
+    } catch (e: any) {
+      res.status(400).json({ error: e.message });
+      return;
+    }
+
+    const org = await prisma.organization.findUnique({
+      where: { id: req.orgId! },
+      select: { id: true, name: true, orgCode: true },
+    });
+    const owner = await prisma.user.findUnique({
+      where: { id: req.userId! },
+      select: { email: true, fullName: true },
+    });
+    if (!org || !owner) {
+      res.status(404).json({ error: 'Organization or owner not found' });
+      return;
+    }
+
+    const order = await getRazorpay().orders.create({
+      amount: quote.amountPaise,
+      currency: 'INR',
+      receipt: `rr_org_${org.id.slice(0, 8)}_${Date.now()}`,
+      notes: {
+        organizationId: org.id,
+        orgCode: org.orgCode,
+        paymentKind: 'PLAN',
+      },
+    });
+
+    await prisma.orgPayment.create({
+      data: {
+        organizationId: org.id,
+        paidByUserId: req.userId!,
+        razorpayOrderId: order.id,
+        amount: quote.amountPaise,
+        currency: 'INR',
+        planType: quote.planType,
+        billingCycle: quote.billingCycle,
+        seatCount: quote.seatCount,
+        paymentKind: 'PLAN',
+        status: 'created',
+      },
+    });
+
+    res.json({
+      success: true,
+      orderId: order.id,
+      amount: quote.amountPaise,
+      currency: 'INR',
+      keyId: RAZORPAY_KEY_ID,
+      quote,
+      prefill: {
+        name: owner.fullName || org.name,
+        email: owner.email,
+      },
+    });
+  } catch (err: any) {
+    logger.error('[Payment] Org create-order error:', err);
+    res.status(500).json({ error: 'Failed to create organization payment order' });
+  }
+});
+
+// POST /api/payment/org/add-seats — Prorated mid-cycle student seat top-up (ORG_OWNER only)
+router.post('/org/add-seats', authenticate, requireOrgRoles(['ORG_OWNER']), async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    if (!isRazorpayConfigured()) {
+      res.status(503).json({ error: 'Payments are temporarily unavailable' });
+      return;
+    }
+
+    const additionalSeats = Number(req.body?.additionalSeats);
+    const [org, activeSub, owner] = await Promise.all([
+      prisma.organization.findUnique({ where: { id: req.orgId! } }),
+      prisma.orgSubscription.findFirst({
+        where: { organizationId: req.orgId!, status: 'active' },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.user.findUnique({
+        where: { id: req.userId! },
+        select: { email: true, fullName: true },
+      }),
+    ]);
+
+    if (!org || org.status !== 'ACTIVE' || !activeSub || activeSub.planType !== org.planType ||
+      !activeSub.currentPeriodStart || !activeSub.currentPeriodEnd) {
+      res.status(400).json({ error: 'An active paid organization subscription is required before adding prorated seats.' });
+      return;
+    }
+    if (!isValidOrgPlanType(org.planType)) {
+      res.status(400).json({ error: 'Current organization plan does not support seat top-ups.' });
+      return;
+    }
+
+    let topUp;
+    try {
+      topUp = computeProratedSeatTopUp({
+        planType: org.planType as OrgPlanType,
+        billingCycle: activeSub.billingCycle as OrgBillingCycle,
+        currentSeats: org.seatLimit,
+        additionalSeats,
+        currentPeriodStart: activeSub.currentPeriodStart,
+        currentPeriodEnd: activeSub.currentPeriodEnd,
+      });
+    } catch (e: any) {
+      res.status(400).json({ error: e.message });
+      return;
+    }
+
+    const order = await getRazorpay().orders.create({
+      amount: topUp.amountPaise,
+      currency: 'INR',
+      receipt: `rr_seat_${org.id.slice(0, 8)}_${Date.now()}`,
+      notes: {
+        organizationId: org.id,
+        paymentKind: 'SEAT_TOPUP',
+      },
+    });
+
+    await prisma.orgPayment.create({
+      data: {
+        organizationId: org.id,
+        paidByUserId: req.userId!,
+        razorpayOrderId: order.id,
+        amount: topUp.amountPaise,
+        currency: 'INR',
+        planType: org.planType,
+        billingCycle: activeSub.billingCycle,
+        seatCount: topUp.additionalSeats,
+        paymentKind: 'SEAT_TOPUP',
+        quotedSubscriptionId: activeSub.id,
+        quotedPeriodEnd: activeSub.currentPeriodEnd,
+        status: 'created',
+      },
+    });
+
+    res.json({
+      success: true,
+      orderId: order.id,
+      amount: topUp.amountPaise,
+      currency: 'INR',
+      keyId: RAZORPAY_KEY_ID,
+      topUp,
+      prefill: {
+        name: owner?.fullName || org.name,
+        email: owner?.email || '',
+      },
+    });
+  } catch (err: any) {
+    logger.error('[Payment] Org add-seats error:', err);
+    res.status(500).json({ error: 'Failed to create seat top-up order' });
+  }
+});
+
+// POST /api/payment/org/verify — Verify Razorpay order signature & settle org seats
+router.post('/org/verify', authenticateAccountRecovery, requireOrgRoles(['ORG_OWNER']), async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body as {
+      razorpay_order_id?: string;
+      razorpay_payment_id?: string;
+      razorpay_signature?: string;
+    };
+
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      res.status(400).json({ error: 'Missing payment verification parameters' });
+      return;
+    }
+
+    const isValid = verifyPaymentSignature({
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+    });
+    if (!isValid) {
+      res.status(400).json({ error: 'Payment verification failed — invalid signature' });
+      return;
+    }
+
+    const orgPayment = await prisma.orgPayment.findFirst({
+      where: { razorpayOrderId: razorpay_order_id, organizationId: req.orgId! },
+    });
+    if (!orgPayment) {
+      res.status(404).json({ error: 'Organization payment record not found' });
+      return;
+    }
+
+    const received = await getRazorpay().payments.fetch(razorpay_payment_id);
+    if (received.order_id !== razorpay_order_id || received.amount !== orgPayment.amount || received.currency !== orgPayment.currency) {
+      res.status(400).json({ error: 'Payment does not match the organization order' });
+      return;
+    }
+    if (received.status !== 'captured') {
+      res.status(409).json({ error: 'Payment capture is pending. Check your billing status shortly.' });
+      return;
+    }
+
+    const result = await settleOrgCapturedPayment({
+      orgPaymentId: orgPayment.id,
+      razorpayPaymentId: razorpay_payment_id,
+      razorpaySignature: razorpay_signature,
+      source: 'verify',
+    });
+
+    res.json({
+      success: true,
+      activated: result.activated,
+      requiresReview: result.requiresReview ?? false,
+      planType: orgPayment.planType,
+      seatLimit: result.seatLimit,
+    });
+  } catch (err: any) {
+    logger.error('[Payment] Org verify error:', err);
+    res.status(500).json({ error: 'Organization payment verification failed' });
+  }
+});
+
+// GET /api/payment/org/status — Fetch current org plan, active seats, R2 quota, and invoices
+router.get('/org/status', authenticateAccountRecovery, requireOrgRoles(['ORG_OWNER', 'ORG_ADMIN']), async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await expireLapsedOrgSubscriptions(req.orgId!);
+
+    const [org, activeSub, activeStudentSeats, activeStaffSeats, payments] = await Promise.all([
+      prisma.organization.findUnique({
+        where: { id: req.orgId! },
+        select: {
+          status: true,
+          planType: true,
+          seatLimit: true,
+          staffLimit: true,
+          storageLimitBytes: true,
+          storageUsedBytes: true,
+          aiCreditsLimit: true,
+          aiCreditsUsed: true,
+          trialEndsAt: true,
+        },
+      }),
+      prisma.orgSubscription.findFirst({
+        where: { organizationId: req.orgId!, status: 'active' },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.organizationMember.count({
+        where: { organizationId: req.orgId!, role: 'STUDENT', status: 'ACTIVE' },
+      }),
+      prisma.organizationMember.count({
+        where: {
+          organizationId: req.orgId!,
+          role: { in: ['ORG_OWNER', 'ORG_ADMIN', 'TEACHER', 'STAFF'] },
+          status: 'ACTIVE',
+        },
+      }),
+      // Read optional review metadata on both sides of the seat top-up migration.
+      prisma.$queryRaw<Array<{
+        id: string; amount: number; currency: string; planType: string; billingCycle: string;
+        seatCount: number; paymentKind: string; status: string; reviewReason: string | null; createdAt: Date;
+      }>>`
+        SELECT id, amount, currency, plan_type AS "planType", billing_cycle AS "billingCycle",
+          seat_count AS "seatCount", payment_kind AS "paymentKind", status, created_at AS "createdAt",
+          to_jsonb(p)->>'review_reason' AS "reviewReason"
+        FROM org_payments p WHERE organization_id = ${req.orgId!}::uuid
+        ORDER BY created_at DESC, id DESC LIMIT 20`,
+    ]);
+
+    res.json({
+      organization: org
+        ? {
+            ...org,
+            status: req.orgStatus ?? org.status,
+            storageLimitBytes: org.storageLimitBytes.toString(),
+            storageUsedBytes: org.storageUsedBytes.toString(),
+          }
+        : null,
+      seats: {
+        activeStudents: activeStudentSeats,
+        studentSeatLimit: org?.seatLimit ?? 0,
+        activeStaff: activeStaffSeats,
+        staffSeatLimit: org?.staffLimit ?? 0,
+      },
+      subscription: activeSub,
+      payments: payments.map((p) => ({ ...p, amount: p.amount / 100 })),
+    });
+  } catch (err: any) {
+    logger.error('[Payment] Org status error:', err);
+    res.status(500).json({ error: 'Failed to fetch organization billing status' });
   }
 });
 

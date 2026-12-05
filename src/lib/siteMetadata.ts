@@ -3,8 +3,8 @@ const previewImage = `${siteUrl}/og-image.png`;
 
 export const publicPages = {
   '/': {
-    title: 'RiskRule | Real-Time Trading Psychology & Discipline Coach',
-    description: 'Master your trading psychology in real time. RiskRule tracks your behavior, emotions, and discipline live—coaching you before one bad habit ruins your day.',
+    title: 'Trading Journal for Active Traders | RiskRule',
+    description: 'Import trades or log them by hand, see net P&L after charges, and review setups and risk limits. Start a free RiskRule trading journal.',
   },
   '/workspace': {
     title: 'Trading Journal Workspace | RiskRule',
@@ -41,6 +41,10 @@ export const publicPages = {
   '/privacy': {
     title: 'Privacy Policy | RiskRule',
     description: 'Read how RiskRule handles personal information, account data, and trading records.',
+  },
+  '/cookie-policy': {
+    title: 'Cookie Policy | RiskRule',
+    description: 'Learn how RiskRule uses essential cookies, optional Google Analytics 4, and how to manage or withdraw your consent.',
   },
   '/terms': {
     title: 'Terms of Service | RiskRule',

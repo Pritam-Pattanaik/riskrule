@@ -13,7 +13,7 @@ interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
  * Text field. Focus styling is pure CSS (focus-within), so typing never re-renders the wrapper
  * and the border, ring and icon change together in one 150ms step.
  */
-export function Input({ label, error, hint, leftIcon: Icon, rightElement, className, id: userProvidedId, ...props }: InputProps) {
+export function Input({ label, error, hint, leftIcon: Icon, rightElement, className, id: userProvidedId, 'aria-describedby': describedBy, ...props }: InputProps) {
   const fallbackId = React.useId();
   const id = userProvidedId || fallbackId;
   const errorId = `${id}-error`;
@@ -40,7 +40,7 @@ export function Input({ label, error, hint, leftIcon: Icon, rightElement, classN
         <input
           id={id}
           aria-invalid={!!error}
-          aria-describedby={error ? errorId : hint ? hintId : undefined}
+          aria-describedby={[describedBy, error ? errorId : hint ? hintId : undefined].filter(Boolean).join(' ') || undefined}
           aria-required={props.required}
           className={cn(
             'h-11 w-full rounded-xl border bg-surface text-[14px] font-medium text-primary outline-none',

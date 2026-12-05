@@ -1,288 +1,182 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate, Link, useSearchParams } from 'react-router-dom';
-import { AlertCircle, ArrowRight, Eye, EyeOff, Mail, Lock, User, Phone, Check, ShieldCheck, Loader2 } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Check, Tag } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
+import { AccountFormError, AccountSubmit, PasswordVisibility } from '../../components/auth/AccountFormControls';
+import AccountEntryLayout from '../../components/layout/AccountEntryLayout';
 import { Input } from '../../components/ui/Input';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import AuthLayout from '../../components/layout/AuthLayout';
-import { btnPrimary } from '../../components/marketing/MarketingBits';
 import { cn } from '../../lib/cn';
 import { isValidEmailFormat, isDisposableEmail } from '../../lib/disposableEmail';
+import { useAccountValidation } from '../../components/auth/useAccountValidation';
 import { isValidPhoneNumber } from '../../lib/phoneValidation';
 
-const getFriendlyErrorMessage = (err: string) => {
-  const e = err.toLowerCase();
-  if (e.includes('already exists') || e.includes('already registered')) return 'An account with this email already exists. Sign in instead.';
-  if (e.includes('disposable') || e.includes('temporary')) return err;
-  if (e.includes('phone')) return err;
-  if (e.includes('weak password')) return 'That password is too weak. Meet every requirement listed under the field.';
-  if (e.includes('network') || e.includes('failed to fetch')) return 'Could not reach RiskRule. Check your connection and try again.';
-  return err || 'Could not create your account. Try again in a moment.';
-};
+function getFriendlyErrorMessage(error: string) {
+  const reason = error.toLowerCase();
+  if (reason.includes('already exists') || reason.includes('already registered')) return 'An account with this email already exists. Sign in instead.';
+  if (reason.includes('disposable') || reason.includes('temporary') || reason.includes('phone number')) return error;
+  if (reason.includes('invalid email') || reason.includes('valid email address')) return 'Check your email address and try again.';
+  if (reason.includes('weak password') || reason.includes('password must')) return 'Check the password requirements and try again.';
+  if (reason.includes('rate limit') || reason.includes('too many')) return 'Too many attempts. Wait a minute, then try again.';
+  if (reason.includes('network') || reason.includes('failed to fetch')) return 'Could not reach RiskRule. Check your connection and try again.';
+  return 'Could not create your account. Try again in a moment.';
+}
 
 export default function Signup() {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [shake, setShake] = useState(0);
   const [termsAccepted, setTermsAccepted] = useState(false);
-
-  // Email validation and disposable-address check
-  const emailTrimmed = email.trim();
-  const isEmailFormatValid = emailTrimmed.length > 0 && isValidEmailFormat(emailTrimmed);
-  const isEmailDisposable = emailTrimmed.length > 0 && isDisposableEmail(emailTrimmed);
-  const emailValid = isEmailFormatValid && !isEmailDisposable;
-
-  let emailErrorMessage: string | undefined = undefined;
-  if (emailTrimmed.length > 0) {
-    if (!isEmailFormatValid) {
-      emailErrorMessage = 'Enter a valid email address, for example you@example.com.';
-    } else if (isEmailDisposable) {
-      emailErrorMessage = 'Temporary email addresses are not accepted. Use a permanent address.';
-    }
-  }
-
-  // Phone validation
-  const phoneTrimmed = phoneNumber.trim();
-  const phoneValid = phoneTrimmed.length > 0 && isValidPhoneNumber(phoneTrimmed);
-  const phoneErrorMessage = phoneTrimmed.length > 0 && !isValidPhoneNumber(phoneTrimmed)
-    ? 'Enter a mobile number with 10 to 15 digits, for example +91 98765 43210.'
-    : undefined;
-
-  // Password rules
-  const lengthValid = password.length >= 8;
-  const upperValid = /[A-Z]/.test(password);
-  const lowerValid = /[a-z]/.test(password);
-  const numberValid = /[0-9]/.test(password);
-  const specialValid = /[!@#$%^&*(),.?":{}|<>]/.test(password);
-  const passwordValid = lengthValid && upperValid && lowerValid && numberValid && specialValid;
-  const passwordsMatch = password && confirmPassword && password === confirmPassword;
-
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const urlRef = searchParams.get('ref') || searchParams.get('r');
-  const [referralCode, setReferralCode] = useState<string>(() => {
-    return urlRef || localStorage.getItem('riskrule_ref') || '';
-  });
+  const signUp = useAuthStore(state => state.signUp);
+
+  const urlRef = (searchParams.get('ref') || searchParams.get('r') || '').trim().toUpperCase();
+  const [referralCode, setReferralCode] = useState(() => urlRef || localStorage.getItem('riskrule_ref') || '');
+  const isApplicant = searchParams.get('role')?.toLowerCase() === 'applicant';
 
   useEffect(() => {
-    if (urlRef) {
-      localStorage.setItem('riskrule_ref', urlRef.toUpperCase());
-      setReferralCode(urlRef.toUpperCase());
-    }
+    if (!urlRef) return;
+    localStorage.setItem('riskrule_ref', urlRef);
+    setReferralCode(urlRef);
   }, [urlRef]);
 
-  const role = searchParams.get('role');
-  const isApplicant = role?.toLowerCase() === 'applicant';
+  const emailTrimmed = email.trim();
+  const validEmailFormat = isValidEmailFormat(emailTrimmed);
+  const disposableEmail = validEmailFormat && isDisposableEmail(emailTrimmed);
+  const phoneTrimmed = phoneNumber.trim();
+  const validPhone = isValidPhoneNumber(phoneTrimmed);
+  const passwordRules = [
+    { label: '8+ characters', met: password.length >= 8 },
+    { label: 'Uppercase', met: /[A-Z]/.test(password) },
+    { label: 'Number', met: /[0-9]/.test(password) },
+  ];
+  const validation = useAccountValidation({
+    'signup-phone': !validPhone ? 'Enter a mobile number with 10 to 15 digits.' : undefined,
+    'signup-email': !validEmailFormat ? 'Enter a valid email address.' : disposableEmail ? 'Use a permanent email address.' : undefined,
+    'signup-password': !passwordRules.every(rule => rule.met) ? 'Include each password requirement below.' : undefined,
+    terms: !termsAccepted ? 'Confirm the agreement to create your account.' : undefined,
+  });
 
-  const { signUp } = useAuthStore();
-  const shouldReduceMotion = useReducedMotion();
-
-  const ready = emailValid && phoneValid && passwordValid && !!passwordsMatch && !!fullName.trim() && termsAccepted;
-
-  const handleSignup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!ready) {
-      setShake(s => s + 1);
-      return;
-    }
+  async function handleSignup(event: FormEvent<HTMLFormElement>) {
+    if (!validation.validate(event) || loading) return;
 
     setLoading(true);
     setError(null);
-    const { error: err } = await signUp(emailTrimmed, password, fullName.trim(), phoneTrimmed, referralCode || undefined);
-    if (err) {
-      setError(getFriendlyErrorMessage(err));
-      setShake(s => s + 1);
+    const { error: signupError } = await signUp(emailTrimmed, password, fullName.trim(), phoneTrimmed, referralCode || undefined);
+    if (signupError) {
+      setError(getFriendlyErrorMessage(signupError));
       setLoading(false);
-    } else {
-      localStorage.removeItem('riskrule_ref');
-      navigate('/app');
+      return;
     }
-  };
 
-  const Rule = ({ valid, text }: { valid: boolean; text: string }) => (
-    <li className={cn('flex items-center gap-2 text-[12.5px] transition-colors duration-150', valid ? 'font-medium text-success' : 'text-tertiary')}>
-      <span
-        className={cn(
-          'flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-colors duration-150',
-          valid ? 'bg-[var(--brand-green)] text-[#0F172A]' : 'border border-primary/20'
-        )}
-        aria-hidden="true"
-      >
-        {valid && <Check size={11} strokeWidth={3.5} />}
-      </span>
-      <span>{text}</span>
-      <span className="sr-only">{valid ? 'met' : 'not met yet'}</span>
-    </li>
-  );
+    localStorage.removeItem('riskrule_ref');
+    navigate('/app', { replace: true });
+  }
 
   return (
-    <AuthLayout
+    <AccountEntryLayout
+      mode="signup"
       title={isApplicant ? 'Applicant registration' : 'Create your account'}
-      subtitle={isApplicant ? 'Complete your profile to open your workspace.' : 'Start your journal to track trades, review risk and record your setups.'}
+      description={isApplicant ? 'Complete your profile to open your workspace.' : 'Log trades and review each session against your plan.'}
     >
-      <motion.div animate={shouldReduceMotion ? { x: 0 } : { x: shake > 0 ? [-8, 8, -6, 6, -4, 4, 0] : 0 }} transition={{ duration: 0.35 }}>
-        <AnimatePresence initial={false}>
-          {error && (
-            <motion.div
-              initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
-              role="alert"
-              className="mb-5 overflow-hidden"
-            >
-              <div className="flex items-start gap-3 rounded-xl border border-danger/25 bg-danger/10 p-3.5 text-[13.5px] font-medium leading-5 text-danger">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{error}</span>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+      {error && <AccountFormError message={error} />}
+      <form onBlur={validation.onBlur} onChange={() => setError(null)} onSubmit={handleSignup} className="space-y-3" noValidate>
+        {referralCode && (
+          <p className="flex items-start gap-2 rounded-lg bg-accent/5 px-3 py-2 text-sm text-secondary">
+            <Tag size={16} className="mt-0.5 shrink-0 text-accent" aria-hidden="true" />
+            <span>Referral applied <strong className="break-all text-accent">{referralCode}</strong></span>
+          </p>
+        )}
 
-        <form onSubmit={handleSignup} className="space-y-5" noValidate>
-          {referralCode && (
-            <div className="flex items-center gap-2.5 rounded-xl border border-[var(--brand-green)]/30 bg-[var(--brand-green)]/10 p-3 text-[13px] font-medium text-primary">
-              <ShieldCheck className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
-              <span>
-                Referral code applied: <strong className="font-mono-stat tracking-wider text-accent">{referralCode}</strong>
-              </span>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-            <Input
-              id="signup-name"
-              type="text"
-              label="Full name"
-              required
-              autoComplete="name"
-              placeholder="Your name"
-              value={fullName}
-              onChange={e => setFullName(e.target.value)}
-              leftIcon={User}
-            />
-            <Input
-              id="signup-phone"
-              type="tel"
-              label="Mobile number"
-              required
-              autoComplete="tel"
-              placeholder="+91 98765 43210"
-              value={phoneNumber}
-              onChange={e => setPhoneNumber(e.target.value)}
-              leftIcon={Phone}
-              error={phoneErrorMessage}
-            />
-          </div>
-
+        <div className="grid gap-3 sm:grid-cols-2">
           <Input
-            id="signup-email"
-            type="email"
-            label="Email"
-            required
-            autoComplete="email"
-            placeholder="you@example.com"
-            value={email}
-            onChange={e => setEmail(e.target.value)}
-            leftIcon={Mail}
-            error={emailErrorMessage}
+            id="signup-name"
+            type="text"
+            label="Full name (optional)"
+            name="name"
+            autoComplete="name"
+            placeholder="Your name"
+            value={fullName}
+            onChange={event => setFullName(event.target.value)}
           />
+          <Input
+            id="signup-phone"
+            type="tel"
+            label="Mobile number"
+            required
+            autoComplete="tel" name="tel"
+            placeholder="+91 9876543210"
+            value={phoneNumber}
+            onChange={event => setPhoneNumber(event.target.value)}
+            error={validation.errorFor('signup-phone')}
+          />
+        </div>
 
-          <div className="space-y-3">
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-              <Input
-                id="signup-password"
-                type={showPassword ? 'text' : 'password'}
-                label="Password"
-                required
-                autoComplete="new-password"
-                placeholder="Create a password"
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                leftIcon={Lock}
-                rightElement={
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    aria-label={showPassword ? 'Hide passwords' : 'Show passwords'}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-tertiary transition-colors hover:bg-surface-1 "
+        <Input
+          id="signup-email"
+          type="email"
+          label="Email address"
+          required
+          autoComplete="email" name="email"
+          placeholder="you@example.com"
+          value={email}
+          onChange={event => setEmail(event.target.value)}
+          error={validation.errorFor('signup-email')}
+        />
+
+        <div className="space-y-2">
+          <Input
+              id="signup-password"
+              type={showPassword ? 'text' : 'password'}
+              label="Password"
+              required
+              name="password" autoComplete="new-password"
+              error={validation.errorFor('signup-password')}
+              aria-describedby="signup-password-requirements"
+              value={password}
+              onChange={event => setPassword(event.target.value)}
+              className="pr-14"
+              rightElement={<PasswordVisibility shown={showPassword} setShown={setShowPassword} />}
+            />
+
+          <div id="signup-password-requirements">
+            <p className="sr-only">Password requirements</p>
+            <ul className="flex flex-wrap gap-x-3 gap-y-1.5">
+              {passwordRules.map(({ label, met }) => (
+                <li key={label} className={cn('flex items-center gap-1.5 text-xs', met ? 'font-medium text-accent' : 'text-secondary')}>
+                  <span
+                    className={cn('flex size-3 shrink-0 items-center justify-center rounded-full', met ? 'bg-accent/15' : 'border border-primary/30')}
+                    aria-hidden="true"
                   >
-                    {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
-                  </button>
-                }
-              />
-              <Input
-                id="signup-confirm"
-                type={showPassword ? 'text' : 'password'}
-                label="Confirm password"
-                required
-                autoComplete="new-password"
-                placeholder="Repeat the password"
-                value={confirmPassword}
-                onChange={e => setConfirmPassword(e.target.value)}
-                leftIcon={Lock}
-                error={confirmPassword.length > 0 && !passwordsMatch ? 'The passwords do not match.' : undefined}
-              />
-            </div>
-
-            <ul className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-xl border border-primary/10 bg-surface-1 p-3.5" aria-label="Password requirements">
-              <Rule valid={lengthValid} text="8 or more characters" />
-              <Rule valid={upperValid} text="An uppercase letter" />
-              <Rule valid={lowerValid} text="A lowercase letter" />
-              <Rule valid={numberValid} text="A number" />
-              <Rule valid={specialValid} text="A symbol such as !@#$" />
+                    {met && <Check size={11} strokeWidth={3} />}
+                  </span>
+                  <span>{label}<span className="sr-only">{met ? ', met' : ', not met yet'}</span></span>
+                </li>
+              ))}
             </ul>
           </div>
+        </div>
 
-          <label htmlFor="terms" className="flex cursor-pointer select-none items-start gap-3 text-[13.5px] leading-5 text-secondary">
-            <span className="relative mt-0.5 h-[18px] w-[18px] shrink-0">
-              <input
-                id="terms"
-                type="checkbox"
-                checked={termsAccepted}
-                onChange={e => setTermsAccepted(e.target.checked)}
-                className="peer h-full w-full cursor-pointer appearance-none rounded-[5px] border border-primary/30 bg-surface transition-colors duration-150 checked:border-[var(--brand-green)] checked:bg-[var(--brand-green)] hover:border-primary/50"
-              />
-              <Check size={12} strokeWidth={3.5} className="pointer-events-none absolute inset-0 m-auto text-[#0F172A] opacity-0 transition-opacity duration-150 peer-checked:opacity-100" aria-hidden="true" />
-            </span>
-            <span>
-              I agree to the{' '}
-              <Link to="/terms" target="_blank" rel="noopener noreferrer" className="font-medium text-accent ">Terms and Conditions</Link>
-              {' '}and confirm I am a professional market participant.
-            </span>
-          </label>
+        <label className="flex min-h-11 cursor-pointer items-start gap-2.5 py-1.5 text-sm leading-5 text-secondary">
+          <input
+            id="terms"
+            type="checkbox"
+            required
+            checked={termsAccepted}
+            onChange={event => setTermsAccepted(event.target.checked)}
+            aria-invalid={!!validation.errorFor('terms')} aria-describedby={validation.errorFor('terms') ? 'terms-error' : undefined}
+            className="mt-0.5 size-5 shrink-0 cursor-pointer accent-accent"
+          />
+          <span>I agree to the <Link to="/terms" target="_blank" rel="noopener noreferrer" className="font-medium text-accent underline">terms and conditions</Link> and confirm I am a professional market participant.</span>
+        </label>
 
-          <button
-            type="submit"
-            disabled={loading || !ready}
-            className={cn(btnPrimary, 'h-12 w-full text-base disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none')}
-          >
-            {loading ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                Creating account
-              </>
-            ) : (
-              <>
-                Create account
-                <ArrowRight size={17} strokeWidth={2} aria-hidden="true" />
-              </>
-            )}
-          </button>
-        </form>
-      </motion.div>
-
-      <p className="mt-8 text-center text-[15px] text-secondary">
-        Already have an account?{' '}
-        <Link to="/login" className="font-semibold text-accent ">
-          Sign in
-        </Link>
-      </p>
-    </AuthLayout>
+        {validation.errorFor('terms') && <p id="terms-error" className="text-sm text-danger">{validation.errorFor('terms')}</p>}
+        <AccountSubmit label="Create account" busyLabel="Creating account" loading={loading} />
+      </form>
+    </AccountEntryLayout>
   );
 }

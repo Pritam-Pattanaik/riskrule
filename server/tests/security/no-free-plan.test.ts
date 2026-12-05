@@ -96,7 +96,18 @@ const claims = { iss: 'riskrule-api', aud: 'riskrule-web' };
 
 test('a freshly signed token verifies and carries the token version', () => {
   const token = signAccessToken({ id: 'user-1', tokenVersion: 3 });
-  assert.deepEqual(verifyAccessToken(token), { userId: 'user-1', v: 3 });
+  const { expiresAt, ...identity } = verifyAccessToken(token);
+  assert.deepEqual(identity, { userId: 'user-1', v: 3 });
+  assert(expiresAt > Date.now());
+});
+
+test('proxy trust is opt-in and limited to configured IP addresses or prefixes', () => {
+  const env = { JWT_SECRET: TEST_JWT, CSRF_SECRET: TEST_CSRF };
+  assert.deepEqual(loadConfig(env, noWarn).trustedProxyAddresses, []);
+  assert.deepEqual(loadConfig({ ...env, TRUSTED_PROXY_ADDRESSES: '192.0.2.10, 2001:db8:1::/64' }, noWarn).trustedProxyAddresses,
+    ['192.0.2.10', '2001:db8:1::/64']);
+  assert.throws(() => loadConfig({ ...env, TRUSTED_PROXY_ADDRESSES: 'true' }, noWarn), ConfigError);
+  assert.throws(() => loadConfig({ ...env, TRUSTED_PROXY_ADDRESSES: '0.0.0.0/0' }, noWarn), ConfigError);
 });
 
 test('token WITHOUT the v claim is rejected (used to bypass revocation)', () => {
@@ -155,16 +166,16 @@ test('affiliate commission is only credited from the billing service', () => {
     .filter((f) => /creditAffiliateReward\s*\(/.test(fs.readFileSync(f, 'utf8')))
     .map(rel)
     .sort();
-  assert.deepEqual(callers, ['routes/affiliate.ts', 'services/billing.ts']); // definition + sole caller
+  assert.deepEqual(callers, ['services/affiliateRewards.ts', 'services/billing.ts']); // definition + sole caller
 });
 
 test('no route creates affiliate earnings directly', () => {
   const offenders = listFiles(SRC)
-    .filter((f) => rel(f) !== 'routes/affiliate.ts') // only the reward helper may do it
+    .filter((f) => rel(f) !== 'services/affiliateRewards.ts') // only the reward helper may do it
     .filter((f) => /affiliateEarning\s*\.\s*create/.test(fs.readFileSync(f, 'utf8')))
     .map(rel);
   assert.deepEqual(offenders, []);
-  const affiliate = fs.readFileSync(path.join(SRC, 'routes/affiliate.ts'), 'utf8');
+  const affiliate = fs.readFileSync(path.join(SRC, 'services/affiliateRewards.ts'), 'utf8');
   const creates = affiliate.match(/affiliateEarning\s*\.\s*create/g) ?? [];
   assert.equal(creates.length, 1, 'only creditAffiliateReward may create earnings');
 });
@@ -217,7 +228,7 @@ test('no route fabricates affiliate earnings from conversionsCount multiplicatio
 });
 
 test('affiliate pricing is derived from PLAN_CONFIG (single source of truth)', () => {
-  const affiliate = fs.readFileSync(path.join(SRC, 'routes/affiliate.ts'), 'utf8');
+  const affiliate = fs.readFileSync(path.join(SRC, 'lib/affiliatePricing.ts'), 'utf8');
   assert.ok(/PLAN_CONFIG\.PRO\.monthly\.amount/.test(affiliate), 'PRO_MONTHLY_PRICE must be derived from PLAN_CONFIG');
   assert.ok(!/PRO_MONTHLY_PRICE\s*=\s*1999/.test(affiliate), 'stale 1999 constant must not reappear');
 });

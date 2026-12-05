@@ -1,193 +1,71 @@
-import React, { useState, useEffect } from 'react';
-import { BrokerProviderDefinition } from '../../../lib/brokers/brokerTypes';
-import { cn } from '../../../lib/cn';
-import { 
-  Eye, EyeOff, AlertCircle, Lock, ShieldCheck, CheckCircle2
-} from 'lucide-react';
-import { Button } from '../../ui/Button';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useId, useState, type FormEvent } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
+import type { BrokerProviderDefinition } from '../../../lib/brokers/brokerTypes';
 
-interface DynamicBrokerFormProps {
+interface Props {
   provider: BrokerProviderDefinition;
   onSubmit: (credentials: Record<string, string>, accountAlias: string) => Promise<void>;
   isLoading: boolean;
-  onCancel?: () => void;
 }
 
-export const DynamicBrokerForm: React.FC<DynamicBrokerFormProps> = ({
-  provider,
-  onSubmit,
-  isLoading,
-  onCancel,
-}) => {
-  const [formData, setFormData] = useState<Record<string, string>>({});
-  const [accountAlias, setAccountAlias] = useState(`${provider.name} Account`);
-  const [showSecret, setShowSecret] = useState<Record<string, boolean>>({});
-  const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
-  const [touched, setTouched] = useState<Record<string, boolean>>({});
+const inputStyle = 'min-h-11 w-full rounded-lg border border-border bg-canvas px-3 text-sm text-primary outline-none placeholder:text-tertiary focus-visible:ring-2 focus-visible:ring-accent aria-[invalid=true]:border-danger';
 
-  useEffect(() => {
-    setFormData({});
-    setAccountAlias(`${provider.name} Portfolio`);
-    setValidationErrors({});
-    setTouched({});
-  }, [provider.providerId, provider.name]);
+export function DynamicBrokerForm({ provider, onSubmit, isLoading }: Props) {
+  const id = useId();
+  const [visible, setVisible] = useState<Record<string, boolean>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
 
-  const handleInputChange = (id: string, value: string) => {
-    setFormData(prev => ({ ...prev, [id]: value }));
-    
-    const fieldDef = provider.fields.find(f => f.id === id);
-    if (fieldDef && fieldDef.regexValidation) {
-      const regex = new RegExp(fieldDef.regexValidation);
-      if (value && !regex.test(value)) {
-        setValidationErrors(prev => ({ ...prev, [id]: fieldDef.validationErrorMessage || 'Invalid field format' }));
-      } else {
-        setValidationErrors(prev => {
-          const updated = { ...prev };
-          delete updated[id];
-          return updated;
-        });
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isLoading) return;
+    const form = new FormData(event.currentTarget);
+    const credentials: Record<string, string> = {};
+    const nextErrors: Record<string, string> = {};
+    for (const field of provider.fields) {
+      const value = String(form.get(field.id) ?? '').trim();
+      if (field.required && !value) nextErrors[field.id] = `Enter ${field.label.toLowerCase()}.`;
+      else if (value && field.regexValidation && !new RegExp(field.regexValidation).test(value)) {
+        nextErrors[field.id] = field.validationErrorMessage ?? 'Check the credential format.';
       }
+      credentials[field.id] = value;
     }
-  };
-
-  const handleBlur = (id: string) => {
-    setTouched(prev => ({ ...prev, [id]: true }));
-    const val = formData[id] || '';
-    const fieldDef = provider.fields.find(f => f.id === id);
-    if (fieldDef?.required && !val.trim()) {
-      setValidationErrors(prev => ({ ...prev, [id]: `${fieldDef.label} is required` }));
-    }
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const errors: Record<string, string> = {};
-    
-    provider.fields.forEach(field => {
-      const val = formData[field.id] || '';
-      if (field.required && !val.trim()) {
-        errors[field.id] = `${field.label} is required`;
-      }
-      if (val && field.regexValidation) {
-        const regex = new RegExp(field.regexValidation);
-        if (!regex.test(val)) {
-          errors[field.id] = field.validationErrorMessage || 'Invalid credential format';
-        }
-      }
-    });
-
-    if (Object.keys(errors).length > 0) {
-      setValidationErrors(errors);
-      setTouched(provider.fields.reduce((acc, f) => ({ ...acc, [f.id]: true }), {}));
+    setErrors(nextErrors);
+    const [firstError] = Object.keys(nextErrors);
+    if (!firstError) {
+      void onSubmit(credentials, String(form.get('accountAlias') ?? '').trim() || provider.name);
       return;
     }
-
-    onSubmit(formData, accountAlias);
-  };
-
-  const inputCls = cn(
-    'w-full h-14 rounded-xl border bg-surface-0 px-5 text-base text-primary font-bold',
-    'placeholder:text-muted outline-none transition-all duration-300 font-mono shadow-inner',
-    'focus:border-iris focus:bg-surface-0 focus:shadow-[0_0_0_4px_rgba(var(--color-iris),0.15)]'
-  );
+    const input = event.currentTarget.elements.namedItem(firstError);
+    if (input instanceof HTMLElement) input.focus();
+  }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6 font-sans w-full">
-      {/* Account Alias Input */}
-      <div className="space-y-2">
-        <label className="text-sm font-bold text-secondary block">
-          Account Alias <span className="font-normal text-tertiary ml-1">(Internal Label)</span>
-        </label>
-        <input
-          type="text"
-          value={accountAlias}
-          onChange={e => setAccountAlias(e.target.value)}
-          placeholder="e.g. Primary Trading Vault"
-          className={cn(inputCls, 'font-sans font-bold text-lg text-primary')}
-          required
-        />
-      </div>
-
-      {/* Dynamic Fields */}
-      <div className="space-y-6">
-        {provider.fields.map(field => {
-          const hasError = touched[field.id] && !!validationErrors[field.id];
-          const isPasswordField = field.isSecret && !showSecret[field.id];
-          const hasValue = !!formData[field.id];
-          const isValid = hasValue && !hasError;
-
-          return (
-            <div key={field.id} className="space-y-2">
-              <label className="text-sm font-bold text-primary flex items-center gap-2">
-                {field.label}
-                {field.required && <span className="text-danger">*</span>}
-                {field.isSecret && (
-                  <span className="inline-flex items-center justify-center bg-surface-2 text-tertiary w-5 h-5 rounded-md border border-border" title="Stored securely">
-                    <Lock size={10} />
-                  </span>
-                )}
-              </label>
-
-              <div className="relative group">
-                <input
-                  type={isPasswordField ? 'password' : 'text'}
-                  autoComplete={field.isSecret ? 'new-password' : 'off'}
-                  placeholder={field.exampleFormat ? `e.g. ${field.exampleFormat}` : field.placeholder}
-                  value={formData[field.id] || ''}
-                  onChange={e => handleInputChange(field.id, e.target.value)}
-                  onBlur={() => handleBlur(field.id)}
-                  className={cn(
-                    inputCls,
-                    hasError ? 'border-danger focus:border-danger focus:shadow-[0_0_0_4px_rgba(var(--color-danger),0.15)] bg-danger/5' : isValid ? 'border-success/50 bg-success/5' : 'border-border',
-                    field.isSecret ? 'pr-20' : isValid ? 'pr-12' : ''
-                  )}
-                />
-                
-                <div className="absolute right-4 top-1/2 -translate-y-1/2 flex items-center gap-2">
-                  {isValid && !field.isSecret && (
-                    <CheckCircle2 size={20} className="text-success animate-in zoom-in duration-200" />
-                  )}
-                  
-                  {field.isSecret && (
-                    <button
-                      type="button"
-                      onClick={() => setShowSecret(prev => ({ ...prev, [field.id]: !prev[field.id] }))}
-                      className="text-tertiary hover:text-primary transition-colors focus:outline-none p-1.5 rounded-md hover:bg-surface-2"
-                    >
-                      {showSecret[field.id] ? <EyeOff size={18} /> : <Eye size={18} />}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <AnimatePresence>
-                {hasError && (
-                  <motion.p 
-                    initial={{ opacity: 0, y: -5 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -5 }}
-                    className="text-sm font-bold text-danger flex items-center gap-1.5 mt-2"
-                  >
-                    <AlertCircle size={16} /> <span>{validationErrors[field.id]}</span>
-                  </motion.p>
-                )}
-              </AnimatePresence>
+    <form id="broker-credentials" noValidate onSubmit={submit}>
+      <fieldset disabled={isLoading} className="space-y-4 disabled:opacity-70">
+        <legend className="sr-only">{provider.name} credentials</legend>
+        <div className="space-y-1.5">
+          <label htmlFor={`${id}-alias`} className="block text-sm font-medium">Account name <span className="font-normal text-secondary">(optional)</span></label>
+          <input id={`${id}-alias`} name="accountAlias" className={inputStyle} placeholder={provider.name} autoComplete="off" />
+        </div>
+        {provider.fields.map(field => (
+          <div key={field.id} className="space-y-1.5">
+            <label htmlFor={`${id}-${field.id}`} className="block text-sm font-medium">{field.label}</label>
+            <div className="relative">
+              <input id={`${id}-${field.id}`} name={field.id} required={field.required}
+                type={field.isSecret ? visible[field.id] ? 'text' : 'password' : field.type}
+                autoComplete={field.isSecret ? 'new-password' : 'off'} spellCheck={false}
+                className={`${inputStyle} ${field.isSecret ? 'pr-12' : ''}`}
+                aria-invalid={Boolean(errors[field.id])} aria-describedby={errors[field.id] ? `${id}-${field.id}-error` : undefined} />
+              {field.isSecret && <button className="absolute right-1 top-1 flex h-9 w-9 items-center justify-center rounded-md text-secondary hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent" type="button"
+                aria-label={`${visible[field.id] ? 'Hide' : 'Show'} ${field.label}`}
+                onClick={() => setVisible(current => ({ ...current, [field.id]: !current[field.id] }))}>
+                {visible[field.id] ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+              </button>}
             </div>
-          );
-        })}
-      </div>
-
-      <div className="pt-6 mt-6 border-t border-border flex justify-between items-center">
-        {onCancel && (
-          <Button type="button" variant="ghost" onClick={onCancel} disabled={isLoading} className="font-bold text-tertiary hover:text-primary">
-            Review Instructions
-          </Button>
-        )}
-        <Button type="submit" isLoading={isLoading} className="h-12 px-8 font-bold text-base shadow-iris">
-          {!isLoading && `Authenticate Connection`}
-        </Button>
-      </div>
+            {errors[field.id] && <p className="text-sm text-danger" id={`${id}-${field.id}-error`}>{errors[field.id]}</p>}
+          </div>
+        ))}
+      </fieldset>
     </form>
   );
-};
+}

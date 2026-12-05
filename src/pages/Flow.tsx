@@ -1,8 +1,7 @@
 import React, { useEffect } from 'react';
-import { Link } from 'react-router-dom';
 import { useFlowSSE } from '../hooks/useFlowSSE';
 import { useFlowStore } from '../stores/flowStore';
-import { AlertTriangle, RefreshCw, KeyRound, PlugZap, Moon, ExternalLink } from 'lucide-react';
+import { AlertTriangle, RefreshCw, Moon } from 'lucide-react';
 
 import { FlowHeader } from '../components/flow/FlowHeader';
 import { FlowStatCards } from '../components/flow/FlowStatCards';
@@ -14,6 +13,7 @@ export default function Flow() {
   useFlowSSE();
 
   const fetchIntelligence = useFlowStore(s => s.fetchIntelligence);
+  const reset = useFlowStore(s => s.reset);
   const error             = useFlowStore(s => s.error);
   const isLoading         = useFlowStore(s => s.isLoading);
   const brokerStatus      = useFlowStore(s => s.brokerStatus);
@@ -22,13 +22,14 @@ export default function Flow() {
 
   // Initial load
   useEffect(() => {
-    fetchIntelligence(false);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    void fetchIntelligence(false);
+    return reset;
+  }, [fetchIntelligence, reset]);
 
   // Real-time polling every 5 seconds for live PCR, Support, Resistance & Spot updates
   useEffect(() => {
     const interval = setInterval(() => {
-      fetchIntelligence(true); // silent background fetch
+      if (!document.hidden) void fetchIntelligence(true);
     }, 5000);
     return () => clearInterval(interval);
   }, [fetchIntelligence]);
@@ -39,63 +40,12 @@ export default function Flow() {
       {/* ── Header ── */}
       <FlowHeader />
 
-      {/* ── Broker Expired Warning ── */}
-      {brokerStatus === 'expired' && (
-        <div className="p-4 rounded-xl border border-[rgba(var(--color-warning),0.4)] bg-[rgba(var(--color-warning),0.09)] flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-fade-slide shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-[rgba(var(--color-warning),0.15)] text-[rgb(var(--color-warning))] shrink-0">
-              <KeyRound className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-sm font-bold text-primary">Reconnect your broker</p>
-              <p className="text-xs text-secondary mt-0.5">
-                {brokerError || 'Your Dhan SuperAPI session token has expired or Data APIs need activation. Daily re-authentication is required to stream real-time options flow.'}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <Link
-              to="/app/settings?tab=brokers"
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[rgb(var(--color-warning))] text-black text-xs font-bold hover:opacity-90 transition-opacity"
-            >
-              <span>Re-authenticate Broker</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </Link>
-            <button
-              onClick={() => fetchIntelligence(false)}
-              disabled={isLoading}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-surface-3 text-xs font-semibold text-primary transition-colors disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-              <span>Retry</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ── Broker Missing Warning ── */}
-      {brokerStatus === 'missing' && (
-        <div className="p-4 rounded-xl border border-[rgba(var(--color-iris),0.3)] bg-[rgba(var(--color-iris),0.08)] flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-fade-slide shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-[rgba(var(--color-iris),0.15)] text-[rgb(var(--color-iris))] shrink-0">
-              <PlugZap className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-sm font-bold text-primary">Connect your broker</p>
-              <p className="text-xs text-secondary mt-0.5">
-                Connect Dhan in Settings to view live open interest and strike data.
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <Link
-              to="/app/settings?tab=brokers"
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[rgb(var(--color-iris))] text-white text-xs font-bold hover:opacity-90 transition-opacity"
-            >
-              <span>Connect Broker</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </Link>
-          </div>
+      {(brokerStatus === "expired" || brokerStatus === "missing") && (
+        <div role="status" className="rounded-xl border border-border bg-surface-1 p-4 text-sm text-secondary">
+          <p className="font-semibold text-primary">Live options data is unavailable</p>
+          <p className="mt-1">{brokerError || "The shared market feed is temporarily unavailable."}</p>
+          <button type="button" disabled={isLoading} onClick={() => void fetchIntelligence(false)}
+            className="mt-2 text-accent underline disabled:opacity-50">Retry</button>
         </div>
       )}
 

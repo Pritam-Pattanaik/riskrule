@@ -17,11 +17,12 @@
  *   - All endpoints require valid JWT authentication
  *   - Rate limiting applied to intelligence and narrative endpoints
  *   - Input validation on symbol parameter
- *   - SSE uses token query param (EventSource can't send headers)
+ *   - SSE uses the same authenticated session as the other endpoints
  */
 
 import { Router, Request, Response } from 'express';
-import { authenticate } from '../middleware/auth';
+import { authenticate, type AuthRequest } from '../middleware/auth';
+import { openAuthenticatedStream } from '../lib/authenticatedStream';
 import { rateLimit } from 'express-rate-limit';
 import { signalWorker, registerSSEClient, unregisterSSEClient } from '../flow/workers/SignalWorker';
 import { flowDataWorker } from '../flow/workers/FlowDataWorker';
@@ -103,15 +104,15 @@ router.get(
 
       if (!intelligence) {
         if (provider.status === 'expired') {
-          return res.status(401).json({
-            error: 'Dhan SuperAPI session token has expired. Please re-authenticate your broker in Settings.',
+          return res.status(503).json({
+            error: 'The shared Dhan market feed needs its credentials refreshed.',
             code: 'BROKER_EXPIRED',
             brokerStatus: 'expired',
           });
         }
         if (provider.status === 'missing') {
-          return res.status(400).json({
-            error: 'No Dhan broker connection found. Please connect Dhan in Settings to stream live options flow.',
+          return res.status(503).json({
+            error: 'The shared Dhan market feed is currently unavailable.',
             code: 'BROKER_DISCONNECTED',
             brokerStatus: 'missing',
           });
@@ -243,56 +244,46 @@ router.get(
 
 // ── GET /stream — SSE Stream ──────────────────────────────────────────────────
 // Streams FlowIntelligence updates when signals change (not on every tick).
-// Authentication via token query param (EventSource limitation).
+// The server closes the stream periodically so reconnections recheck access.
 
-router.get('/stream', authenticate, async (req: Request, res: Response) => {
+router.get('/stream', authenticate, async (req: AuthRequest, res: Response) => {
   const symbols = ((req.query.symbols as string) ?? 'NIFTY').toUpperCase().split(',');
 
   // Validate symbols
-  const validSymbols = symbols.filter(s => validateSymbol(s));
+  const validSymbols = [...new Set(symbols.filter(s => validateSymbol(s)))];
   if (validSymbols.length === 0) {
     return res.status(400).json({ error: 'No valid symbols provided' });
   }
 
-  // Set SSE headers
-  res.setHeader('Content-Type',  'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection',    'keep-alive');
-  res.setHeader('X-Accel-Buffering', 'no'); // Disable nginx buffering
-  res.flushHeaders();
+  if (!openAuthenticatedStream(res, req.authExpiresAt)) return;
 
   // Register this client for each symbol
   for (const symbol of validSymbols) {
     registerSSEClient(symbol, res);
   }
 
-  // Send initial intelligence snapshot immediately
-  for (const symbol of validSymbols) {
-    try {
-      const intelligence = await signalWorker.getIntelligence(symbol);
-      if (intelligence) {
-        res.write(`data: ${JSON.stringify({ type: 'intelligence', payload: intelligence })}\n\n`);
-      }
-    } catch (_e) { /* non-fatal — client will receive update in 30s */ }
-  }
-
-  // Keep-alive ping every 15 seconds
   const keepAlive = setInterval(() => {
-    try {
-      res.write(': keep-alive\n\n');
-    } catch (_e) {
-      clearInterval(keepAlive);
-    }
+    if (!res.destroyed && !res.writableEnded) res.write(': keep-alive\n\n');
   }, 15_000);
 
-  // Cleanup on disconnect
-  req.on('close', () => {
+  res.once('close', () => {
     clearInterval(keepAlive);
     for (const symbol of validSymbols) {
       unregisterSSEClient(symbol, res);
     }
     logger.debug(`[FlowRoutes] SSE client disconnected for ${validSymbols.join(',')}`);
   });
+
+  // Attach cleanup before awaiting the first snapshot.
+  for (const symbol of validSymbols) {
+    if (res.destroyed || res.writableEnded) break;
+    try {
+      const intelligence = await signalWorker.getIntelligence(symbol);
+      if (intelligence && !res.destroyed && !res.writableEnded) {
+        res.write(`data: ${JSON.stringify({ type: 'intelligence', payload: intelligence })}\n\n`);
+      }
+    } catch (_e) { /* The worker can deliver the next snapshot. */ }
+  }
 });
 
 // ── POST /alerts — Create Alert ───────────────────────────────────────────────
@@ -310,8 +301,8 @@ router.post('/alerts', authenticate, async (req: Request, res: Response) => {
   if (!validateSymbol(symbol)) {
     return res.status(400).json({ error: `Invalid symbol: ${symbol}` });
   }
-  if (!['OI_CHANGE', 'PRICE_BREAKOUT', 'IV_SPIKE', 'PCR_THRESHOLD', 'VIX_SPIKE'].includes(alertType)) {
-    return res.status(400).json({ error: 'Invalid alertType' });
+  if (!['OI_CHANGE', 'PRICE_BREAKOUT', 'IV_SPIKE'].includes(alertType)) {
+    return res.status(400).json({ error: 'Supported alert types are OI_CHANGE, PRICE_BREAKOUT, and IV_SPIKE.' });
   }
   if (direction && !['ABOVE', 'BELOW'].includes(direction)) {
     return res.status(400).json({ error: 'direction must be ABOVE or BELOW' });
