@@ -2,9 +2,8 @@ import React, { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Shield, Users, Key, Link2, Flag, Activity, BarChart3, Newspaper, Globe2,
-  Server, FileText, Bell, ScrollText, Lock, Database, PlayCircle, Network,
-  AlertTriangle, Gauge, Settings, ChevronLeft, ChevronRight, X, Search, Brain, Target, Award
+  Shield, Users, Building2, Link2, Activity, BarChart3,
+  ScrollText, Settings, ChevronLeft, ChevronRight, X, Brain, Target, Award
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
@@ -20,6 +19,7 @@ const adminGroups: NavGroup[] = [
     label: 'Core',
     items: [
       { name: 'Dashboard', path: '/app/admin', icon: Activity },
+      { name: 'Organizations', path: '/app/admin/organizations', icon: Building2 },
       { name: 'Users', path: '/app/admin/users', icon: Users },
       { name: 'Trades', path: '/app/admin/trades', icon: BarChart3 },
       { name: 'Strategies', path: '/app/admin/strategies', icon: Target },
@@ -47,6 +47,11 @@ export default function AdminSidebar() {
   const location = useLocation();
   const { profile } = useAuthStore();
   const { sidebarOpen, setSidebarOpen, desktopSidebarExpanded, toggleDesktopSidebar } = useUIStore();
+  const isSuperAdmin = profile?.role === 'SUPER_ADMIN';
+  const visibleGroups = isSuperAdmin ? adminGroups : [{
+    label: 'Core',
+    items: adminGroups[0].items.filter((item) => item.path === '/app/admin/organizations'),
+  }];
 
   useEffect(() => {
     setSidebarOpen(false);
@@ -72,7 +77,9 @@ export default function AdminSidebar() {
               <div className="w-8 h-8 rounded-lg bg-danger/20 flex items-center justify-center">
                 <Shield className="w-4 h-4 text-danger" />
               </div>
-              <span className="font-display font-bold text-primary tracking-tight leading-tight text-lg">Super Admin</span>
+              <span className="font-display font-bold text-primary tracking-tight leading-tight text-lg">
+                {isSuperAdmin ? 'Super Admin' : 'Admin'}
+              </span>
             </motion.div>
           )}
         </AnimatePresence>
@@ -94,19 +101,9 @@ export default function AdminSidebar() {
         </button>
       </div>
 
-      <div className="px-3 mb-4 shrink-0">
-        <button className={cn(
-          "w-full flex items-center justify-center h-10 bg-surface-1 hover:bg-surface-2 border border-border rounded-lg text-tertiary hover:text-secondary transition-colors text-sm",
-          desktopSidebarExpanded ? "px-3 justify-start gap-2" : ""
-        )}>
-          <Search className="w-4 h-4 shrink-0" />
-          {desktopSidebarExpanded && <span className="flex-1 text-left">Search Admin...</span>}
-        </button>
-      </div>
-
       {/* Main Navigation Scroll Area */}
       <div className="flex-1 overflow-y-auto overflow-x-hidden scrollbar-none px-3 space-y-6 pb-4">
-        {adminGroups.map((group, groupIndex) => (
+        {visibleGroups.map((group, groupIndex) => (
           <div key={groupIndex} className="space-y-1">
             <AnimatePresence initial={false}>
               {desktopSidebarExpanded && (

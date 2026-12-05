@@ -1,11 +1,10 @@
 import React, { Suspense } from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useMatch } from 'react-router-dom';
 import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
 import AdminSidebar from './AdminSidebar';
 import Header from './Header';
 import PageWrapper from './PageWrapper';
-import { AuroraBackground } from '../ui/AuroraBackground';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { PageLoadingFallback } from '../ui/PageLoadingFallback';
 import { cn } from '../../lib/cn';
@@ -13,23 +12,27 @@ import { cn } from '../../lib/cn';
 export default function AdminLayout() {
   const { profile, loading } = useAuthStore();
   const { desktopSidebarExpanded } = useUIStore();
+  const organizationsRoute = useMatch('/app/admin/organizations/*');
 
   if (loading) {
     return <PageLoadingFallback />;
   }
 
-  if (!profile || profile.role !== 'SUPER_ADMIN') {
+  if (profile?.role !== 'SUPER_ADMIN' && profile?.role !== 'ADMIN') {
     return <Navigate to="/app" replace />;
+  }
+  if (profile.role === 'ADMIN' && !organizationsRoute) {
+    return <Navigate to="/app/admin/organizations" replace />;
   }
 
   return (
-    <AuroraBackground className="h-screen w-screen overflow-hidden bg-canvas">
+    <div className="trading-desk h-dvh w-full overflow-hidden bg-canvas text-primary">
       <div className="relative h-full w-full flex">
         <AdminSidebar />
         
         <div 
           className={cn(
-            "flex flex-col flex-1 h-full overflow-hidden transition-all duration-250 ease-in-out w-full",
+            "flex min-w-0 flex-1 flex-col overflow-hidden motion-safe:transition-[margin] motion-safe:duration-200",
             desktopSidebarExpanded ? "lg:ml-[240px]" : "lg:ml-[68px]"
           )}
         >
@@ -44,6 +47,6 @@ export default function AdminLayout() {
           </PageWrapper>
         </div>
       </div>
-    </AuroraBackground>
+    </div>
   );
 }

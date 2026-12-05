@@ -10,7 +10,7 @@ declare global {
 }
 
 /** Dynamically load Razorpay checkout script */
-function loadRazorpayScript(): Promise<boolean> {
+export function loadRazorpayScript(): Promise<boolean> {
   return new Promise((resolve) => {
     if (window.Razorpay) {
       resolve(true);

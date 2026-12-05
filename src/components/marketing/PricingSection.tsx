@@ -4,12 +4,13 @@ import { ArrowRight, Check, Loader2 } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { useAuthStore } from '../../stores/authStore';
 import { useRazorpayCheckout } from '../../hooks/useRazorpayCheckout';
+import { formatNumber } from '../../utils/currency';
 import { toast } from 'sonner';
 import { Section, btnPrimary, btnSecondary, journalSignupLabel, textLink } from './MarketingBits';
 
 const billingOptions = [
   { label: 'Monthly', cycle: 'monthly', period: 'for monthly access' },
-  { label: 'Yearly', cycle: 'annual', period: 'for yearly access' },
+  { label: 'Yearly', cycle: 'annual', period: 'billed yearly' },
 ] as const;
 type BillingCycle = (typeof billingOptions)[number]['cycle'];
 
@@ -27,7 +28,7 @@ const plans = [
   },
   {
     name: 'PRO',
-    prices: { monthly: '₹1,499', annual: '₹1,199' },
+    prices: { monthly: 1499, annualMonthlyRate: 1199 },
     desc: 'Run a longer debrief with Lunar AI.',
     cta: 'Choose PRO',
     features: [
@@ -37,7 +38,7 @@ const plans = [
   },
   {
     name: 'ELITE',
-    prices: { monthly: '₹3,999', annual: '₹3,199' },
+    prices: { monthly: 3999, annualMonthlyRate: 3199 },
     desc: 'Ask more questions as you work through each session.',
     cta: 'Choose ELITE',
     features: [
@@ -122,6 +123,14 @@ export default function PricingSection({ showCompareLink = true }: { showCompare
       <div className="mx-auto grid max-w-lg gap-4 lg:max-w-none lg:grid-cols-3 lg:gap-5">
         {plans.map(plan => {
           const { prices } = plan;
+          const monthlyAmount = `₹${formatNumber(prices?.monthly ?? 0)}`;
+          const annualMonthlyAmount = prices ? `₹${formatNumber(prices.annualMonthlyRate)}` : null;
+          const annualPeriod = prices ? `₹${formatNumber(prices.annualMonthlyRate * 12)} ${billingOptions[1].period}` : null;
+          const priceAnnouncement = prices
+            ? yearly
+              ? `${annualMonthlyAmount} per month, ${annualPeriod}`
+              : `${monthlyAmount} ${billingOptions[0].period}`
+            : '₹0 a month';
           const busy = isCheckoutLoading && pendingPlan === plan.name;
           const dark = plan.name === 'PRO';
           return (
@@ -140,16 +149,21 @@ export default function PricingSection({ showCompareLink = true }: { showCompare
 
                 <div className={cn('mt-6 border-b pb-5', dark ? 'ink-line' : 'border-primary/10')}>
                   <p aria-live="polite" aria-atomic="true" className="sr-only">
-                    {plan.name} {prices ? `${prices[billingCycle]} ${billingOptions[yearly ? 1 : 0].period}` : '₹0 a month'}
+                    {plan.name} {priceAnnouncement}
                   </p>
                   <div aria-hidden="true" className="h-16 select-none overflow-hidden">
                     <div className={cn(prices && 'motion-safe:transition-transform motion-safe:duration-300 motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)]', prices && yearly && '-translate-y-1/2')}>
                       {(prices ? billingOptions : [{ cycle: 'free', period: 'a month' }] as const).map(option => (
                         <div key={option.cycle} className="h-16">
                           <span className={cn('block font-mono-stat text-4xl font-medium tracking-tight tabular-nums', dark ? 'text-white' : 'text-primary')}>
-                            {prices && option.cycle !== 'free' ? prices[option.cycle] : '₹0'}
+                            {option.cycle === 'annual' ? annualMonthlyAmount : monthlyAmount}
+                            {option.cycle === 'annual' && (
+                              <span className="ml-2 text-sm font-medium text-slate-300">/ month</span>
+                            )}
                           </span>
-                          <span className={cn('mt-1 block text-sm', dark ? 'text-slate-400' : 'text-tertiary')}>{option.period}</span>
+                          <span className={cn('mt-1 block text-sm', dark ? 'text-slate-400' : 'text-tertiary')}>
+                            {option.cycle === 'annual' ? annualPeriod : option.period}
+                          </span>
                         </div>
                       ))}
                     </div>

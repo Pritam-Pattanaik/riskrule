@@ -8,6 +8,7 @@ import MarketingLayout from './components/layout/MarketingLayout';
 import { RouteMetadata } from './components/layout/RouteMetadata';
 import ProtectedRoute from './components/layout/ProtectedRoute';
 import AdminLayout from './components/layout/AdminLayout';
+import OrgLayout from './components/layout/OrgLayout';
 import { PageLoadingFallback } from './components/ui/PageLoadingFallback';
 import { useUIStore } from './stores/uiStore';
 import { useAutoSync } from './hooks/useAutoSync';
@@ -18,7 +19,6 @@ import { useMarketQuoteStore } from './stores/marketQuoteStore';
 import { useSystemNotifications } from './hooks/useSystemNotifications';
 import { cn } from './lib/cn';
 import { SYSTEM_COLOR_QUERY } from './lib/workspaceAppearance';
-import { BrokerOnboarding } from './components/settings/brokers/BrokerOnboarding';
 import { useAuthStore } from './stores/authStore';
 import { useNotificationStore } from './stores/notificationStore';
 import { NotificationBanner, NotificationPanel } from './components/notifications';
@@ -44,6 +44,9 @@ const Affiliate = React.lazy(() => import('./pages/Affiliate'));
 const ReferralRedirect = React.lazy(() => import('./pages/ReferralRedirect'));
 const Login = React.lazy(() => import('./pages/auth/Login'));
 const Signup = React.lazy(() => import('./pages/auth/Signup'));
+const OrgLogin = React.lazy(() => import('./pages/auth/OrgLogin'));
+const OrgSignup = React.lazy(() => import('./pages/auth/OrgSignup'));
+const ForcePasswordChange = React.lazy(() => import('./pages/auth/ForcePasswordChange'));
 const ForgotPassword = React.lazy(() => import('./pages/auth/ForgotPassword'));
 const ResetPassword = React.lazy(() => import('./pages/auth/ResetPassword'));
 const Home = React.lazy(() => import('./pages/marketing/Home'));
@@ -70,12 +73,23 @@ const AdminAIMonitor = React.lazy(() => import('./pages/admin/AdminAIMonitor'));
 const AdminAuditLogs = React.lazy(() => import('./pages/admin/AdminAuditLogs'));
 const AdminSystemSettings = React.lazy(() => import('./pages/admin/AdminSystemSettings'));
 const AdminAffiliates = React.lazy(() => import('./pages/admin/AdminAffiliates'));
+const AdminOrganizations = React.lazy(() => import('./pages/admin/AdminOrganizations'));
+const AdminOrgDetail = React.lazy(() => import('./pages/admin/AdminOrgDetail'));
+const OrgOverview = React.lazy(() => import('./pages/org/OrgOverview'));
+const OrgStudents = React.lazy(() => import('./pages/org/OrgStudents'));
+const OrgStudentDetail = React.lazy(() => import('./pages/org/OrgStudentDetail'));
+const OrgBatches = React.lazy(() => import('./pages/org/OrgBatches'));
+const OrgStaff = React.lazy(() => import('./pages/org/OrgStaff'));
+const OrgVault = React.lazy(() => import('./pages/org/OrgVault'));
+const OrgAnalytics = React.lazy(() => import('./pages/org/OrgAnalytics'));
+const OrgBilling = React.lazy(() => import('./pages/org/OrgBilling'));
+const StudentOrgHub = React.lazy(() => import('./pages/org/StudentOrgHub'));
 const SystemHealth = React.lazy(() => import('./pages/SystemHealth'));
 
 function MainLayout() {
+  useAutoSync();
   const [searchOpen, setSearchOpen] = React.useState(false);
   const userId = useAuthStore(state => state.user?.id);
-  const traderId = useAuthStore(state => state.user?.role === 'USER' ? state.user.id : null);
   const startNotifications = useNotificationStore(state => state.startSession);
   const desktopSidebarExpanded = useUIStore(state => state.desktopSidebarExpanded);
   const initSSE = useMarketQuoteStore(s => s.initSSE);
@@ -106,8 +120,7 @@ function MainLayout() {
           )}
         >
           {/* Navigation Header */}
-          <Header onSearch={() => setSearchOpen(true)} />
-          {traderId && <BrokerOnboarding key={traderId} userId={traderId} />}
+          <Header onSearch={() => setSearchOpen(true)} showNotifications />
 
           {/* Scrollable Page Wrapper */}
           <PageWrapper>
@@ -128,6 +141,7 @@ function MainLayout() {
                   <Route path="/settings" element={<Settings />} />
                   <Route path="/flow" element={<Flow />} />
                   <Route path="/affiliate" element={<Affiliate />} />
+                  <Route path="/institute" element={<StudentOrgHub />} />
                   <Route path="/system-health" element={<SystemHealth />} />
                   <Route path="/admin/*" element={<Navigate to="/app/admin" replace />} />
                   <Route path="*" element={<Navigate to="/app" replace />} />
@@ -142,8 +156,9 @@ function MainLayout() {
   );
 }
 
-function SessionSync() {
-  useAutoSync();
+function SessionBootstrap() {
+  const initialize = useAuthStore(state => state.initialize);
+  useEffect(() => { void initialize(); }, [initialize]);
   return null;
 }
 
@@ -178,7 +193,7 @@ export default function App() {
     <RouteMetadata />
     <AnalyticsManager />
     <Suspense fallback={<PageLoadingFallback />}>
-      <SessionSync />
+      <SessionBootstrap />
       <Routes>
         {/* Public SaaS Pages */}
         <Route element={<MarketingLayout />}>
@@ -201,6 +216,9 @@ export default function App() {
         <Route path="/signin" element={<Login />} />
         <Route path="/signup" element={<Signup />} />
         <Route path="/register" element={<Signup />} />
+        <Route path="/org/login" element={<OrgLogin />} />
+        <Route path="/org/signup" element={<OrgSignup />} />
+        <Route path="/org/force-password" element={<ForcePasswordChange />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
 
@@ -217,6 +235,23 @@ export default function App() {
           </ProtectedRoute>
         } />
         
+        {/* Organization & Teacher Dashboard App */}
+        <Route path="/app/org" element={
+          <ProtectedRoute>
+            <OrgLayout />
+          </ProtectedRoute>
+        }>
+          <Route index element={<OrgOverview />} />
+          <Route path="students" element={<OrgStudents />} />
+          <Route path="students/:studentId" element={<OrgStudentDetail />} />
+          <Route path="batches" element={<OrgBatches />} />
+          <Route path="staff" element={<OrgStaff />} />
+          <Route path="vault" element={<OrgVault />} />
+          <Route path="analytics" element={<OrgAnalytics />} />
+          <Route path="billing" element={<OrgBilling />} />
+          <Route path="*" element={<Navigate to="/app/org" replace />} />
+        </Route>
+
         {/* Admin App */}
         <Route path="/app/admin" element={
           <ProtectedRoute>
@@ -224,6 +259,8 @@ export default function App() {
           </ProtectedRoute>
         }>
           <Route index element={<AdminOverview />} />
+          <Route path="organizations" element={<AdminOrganizations />} />
+          <Route path="organizations/:id" element={<AdminOrgDetail />} />
           <Route path="users" element={<AdminUsers />} />
           <Route path="users/:id" element={<AdminUserDetail />} />
           <Route path="trades" element={<AdminTrades />} />

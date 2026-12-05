@@ -17,6 +17,7 @@ export function CookieConsent() {
   const { pathname } = useLocation();
   const shouldReduceMotion = useReducedMotion();
   const normalizedPath = normalizePagePath(pathname);
+  if (/^\/(?:app(?:\/|$)|(?:org\/)?(?:login|signup)\/?$|org\/force-password\/?$|(?:forgot|reset)-password\/?$)/.test(normalizedPath)) return null;
   const isPolicyPage = normalizedPath === '/cookie-policy' || normalizedPath === '/privacy';
 
   const cardContent = (

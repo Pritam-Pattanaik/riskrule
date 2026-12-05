@@ -1,4 +1,4 @@
-import { Request, Response } from 'express';
+import type { Response } from 'express';
 import { prisma } from '../db';
 
 export type NotificationCategory = 'Trading' | 'Risk' | 'Market' | 'AI' | 'Reports';
@@ -40,13 +40,13 @@ const clients = new Map<string, Response[]>();
 /**
  * Adds a new SSE connection for a user
  */
-export function addClient(userId: string, req: Request, res: Response) {
+export function addClient(userId: string, res: Response) {
   if (!clients.has(userId)) {
     clients.set(userId, []);
   }
   clients.get(userId)?.push(res);
 
-  req.on('close', () => {
+  res.once('close', () => {
     removeClient(userId, res);
   });
 }
@@ -70,7 +70,9 @@ function emitToUser(userId: string, event: string, data: any) {
   const userClients = clients.get(userId);
   if (userClients) {
     userClients.forEach((client) => {
-      client.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      if (!client.destroyed && !client.writableEnded) {
+        client.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      }
     });
   }
 }

@@ -4,14 +4,13 @@ import { logger } from '../lib/logger';
 // ─── Transport Priority ────────────────────────────────────────────────────────
 // 1. Generic SMTP  (SMTP_HOST + SMTP_USER + SMTP_PASS)  ← primary
 //    Works with any provider: Gmail, Brevo, Mailgun, SendGrid, etc.
-// 2. Resend API    (RESEND_API_KEY)                     ← fallback
-// 3. Console log                                        ← dev-only last resort
+// 2. Resend API    (RESEND_API_KEY + RESEND_FROM_EMAIL) ← fallback
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ── Generic / Gmail SMTP transporter (lazy-init, cached) ─────────────────────
-let smtpTransporter: nodemailer.Transporter | null = null;
+let smtpTransporter: ReturnType<typeof nodemailer.createTransport> | null = null;
 
-function getSmtpTransporter(): nodemailer.Transporter | null {
+function getSmtpTransporter() {
   if (smtpTransporter) return smtpTransporter;
 
   // Read env vars at runtime (not at module import time) so dotenv always wins
@@ -27,9 +26,6 @@ function getSmtpTransporter(): nodemailer.Transporter | null {
     smtpTransporter = nodemailer.createTransport({
       service: 'gmail',
       auth: { user, pass },
-      tls: {
-        rejectUnauthorized: false,
-      },
     });
   } else {
     smtpTransporter = nodemailer.createTransport({
@@ -37,9 +33,7 @@ function getSmtpTransporter(): nodemailer.Transporter | null {
       port,
       secure,
       auth: { user, pass },
-      tls: {
-        rejectUnauthorized: false,
-      },
+      requireTLS: !secure,
     });
   }
 
@@ -69,8 +63,7 @@ function getResendClient() {
  *
  * Transport priority:
  *   1. Generic SMTP  (set SMTP_HOST + SMTP_USER + SMTP_PASS in .env)
- *   2. Resend API    (set RESEND_API_KEY in .env)
- *   3. Console log   (dev fallback — no email is actually sent)
+ *   2. Resend API    (set RESEND_API_KEY and RESEND_FROM_EMAIL in .env)
  */
 export async function sendPasswordResetEmail(
   to: string,
@@ -81,7 +74,7 @@ export async function sendPasswordResetEmail(
   const displayName = name || 'there';
   const fromName    = process.env.EMAIL_FROM_NAME  || 'RiskRule';
   const fromEmail   = process.env.SMTP_FROM_EMAIL  || process.env.SMTP_USER || process.env.GMAIL_USER || 'admin.riskrule@gmail.com';
-  const html = buildResetEmailHtml(displayName, resetUrl, expiryMinutes);
+  const html = buildResetEmailHtml(escapeHtml(displayName), escapeHtml(resetUrl), expiryMinutes);
   const text = buildResetEmailText(displayName, resetUrl, expiryMinutes);
 
   // ── 1. Generic SMTP ───────────────────────────────────────────────────────
@@ -98,35 +91,41 @@ export async function sendPasswordResetEmail(
       logger.info(`[EmailService] Password reset email sent via SMTP to ${to.substring(0, 3)}***`);
       return true;
     } catch (err: any) {
-      logger.error(`[EmailService] SMTP send failed: ${err?.message || err}`);
+      logger.error('[EmailService] SMTP send failed', { code: err?.code });
     }
   }
 
   // ── 2. Resend API ─────────────────────────────────────────────────────────
-  const resend = getResendClient();
+  const resendSender = process.env.RESEND_FROM_EMAIL?.trim();
+  const resend = resendSender ? getResendClient() : null;
   if (resend) {
     try {
-      await resend.emails.send({
-        from: `${fromName} <onboarding@resend.dev>`,
+      const { error } = await resend.emails.send({
+        from: `${fromName} <${resendSender}>`,
         to: [to],
         subject: 'Reset your RiskRule password',
         html,
         text,
       });
+      if (error) {
+        logger.error('[EmailService] Resend send failed', { name: error.name });
+        return false;
+      }
       logger.info(`[EmailService] Password reset email sent via Resend to ${to.substring(0, 3)}***`);
       return true;
     } catch (err: any) {
-      logger.error(`[EmailService] Resend failed: ${err?.message || err}`);
+      logger.error('[EmailService] Resend send failed', { name: err?.name });
     }
   }
 
-  // ── 3. Console Fallback (Dev only) ────────────────────────────────────────
-  logger.warn('[EmailService] No active email transport succeeded. Falling back to console log.');
-  logger.info(`[EmailService] [Dev] Password reset link for ${to}: ${resetUrl}`);
-  console.log(`\n🔑 [Dev] Password reset link for ${to}:\n   ${resetUrl}\n   Expires in ${expiryMinutes} minutes.\n`);
-  return true;
+  logger.warn('[EmailService] No email transport delivered the password reset message.');
+  return false;
 }
 
+function escapeHtml(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
 // ─── Plain Text Fallback ──────────────────────────────────────────────────────
 
 function buildResetEmailText(name: string, resetUrl: string, expiryMinutes: number): string {

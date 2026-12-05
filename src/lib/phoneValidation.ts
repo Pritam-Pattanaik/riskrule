@@ -4,7 +4,7 @@
 
 export function normalizePhoneNumber(phone: string): string {
   if (!phone || typeof phone !== 'string') return '';
-  let cleaned = phone.trim().replace(/[\s\-\(\)\.]/g, '');
+  let cleaned = phone.trim().replace(/[\s().-]/g, '');
   if (cleaned.startsWith('00')) {
     cleaned = '+' + cleaned.slice(2);
   } else if (cleaned.startsWith('0') && cleaned.length === 11 && /^[0-9]+$/.test(cleaned)) {

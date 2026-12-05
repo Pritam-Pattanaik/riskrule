@@ -89,12 +89,11 @@ export default function TradeCard({ trade, onEdit, onDelete }: TradeCardProps) {
               reasons={trade.disciplineReasons}
               compact 
             />
-            <motion.div
-              animate={{ rotate: isExpanded ? 180 : 0 }}
-              transition={{ type: "spring", stiffness: 300, damping: 20 }}
-            >
-              <ChevronDown className="w-4 h-4 text-tertiary" />
-            </motion.div>
+            <button type="button" aria-label={'Trade details for ' + trade.symbol} aria-expanded={isExpanded}
+              className="inline-grid size-9 shrink-0 place-items-center rounded-md text-tertiary hover:bg-surface-2"
+              onClick={event => { event.stopPropagation(); setIsExpanded(expanded => !expanded); }}>
+              <ChevronDown aria-hidden="true" className={cn('size-4 motion-safe:transition-transform', isExpanded && 'rotate-180')} />
+            </button>
           </div>
         </div>
       </div>

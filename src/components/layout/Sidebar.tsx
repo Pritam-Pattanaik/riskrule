@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   TrendingUp, LayoutDashboard, BarChart3, BookOpen, Brain,
-  Target, Settings, Shield, ScrollText, Globe, Zap,
+  Target, Settings, Shield, ScrollText, Globe, Zap, Building2,
   ChevronLeft, ChevronRight, X, Search, Bell, Handshake
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
@@ -81,7 +81,7 @@ function SidebarBody({ expanded, onSearch, onNavigate, onClose, mobile }: {
   mobile?: boolean;
 }) {
   const location = useLocation();
-  const { profile } = useAuthStore();
+  const { profile, organization } = useAuthStore();
   const unreadCount = useNotificationStore(state => state.notifications.filter(item => !item.isRead).length);
   const setPanelOpen = useNotificationStore(state => state.setPanelOpen);
 
@@ -123,11 +123,23 @@ function SidebarBody({ expanded, onSearch, onNavigate, onClose, mobile }: {
       },
     ];
 
-    if (profile?.role === 'ADMIN' || profile?.role === 'SUB_ADMIN') {
-      groups.push({ label: 'Admin', items: [{ name: 'Admin Panel', path: '/app/admin', icon: Shield }] });
+    if (organization?.role === 'STUDENT') {
+      groups.push({
+        label: organization.orgCode,
+        items: [{ name: 'Institute Hub', path: '/app/institute', icon: Building2 }],
+      });
+    } else if (organization) {
+      groups.push({
+        label: organization.orgCode,
+        items: [{ name: 'Org Dashboard', path: '/app/org', icon: Building2 }],
+      });
+    }
+
+    if (profile?.role === 'ADMIN') {
+      groups.push({ label: 'Admin', items: [{ name: 'Organizations', path: '/app/admin/organizations', icon: Shield }] });
     }
     return groups;
-  }, [profile?.role]);
+  }, [profile?.role, organization]);
 
   const isActive = (path: string) =>
     location.pathname === path || (path !== '/app' && location.pathname.startsWith(path));

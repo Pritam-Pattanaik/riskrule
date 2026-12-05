@@ -211,11 +211,12 @@ export const MAX_RATIONALE_WORDS = 200;
 // ─── Delivery Schedule (IST) ─────────────────────────────────────────────────
 
 export const DIGEST_SCHEDULE = {
+  TIME_ZONE: 'Asia/Kolkata',
   /** Pre-market digest: 7:30 AM IST Mon–Fri */
-  PRE_MARKET_CRON: '30 2 * * 1-5',   // 2:00 UTC = 7:30 IST
+  PRE_MARKET_CRON: '30 7 * * 1-5',
 
   /** EOD digest: 4:00 PM IST Mon–Fri */
-  EOD_CRON: '30 10 * * 1-5',          // 10:30 UTC = 16:00 IST
+  EOD_CRON: '0 16 * * 1-5',
 
   /** Precision backtest job: 9:00 PM IST daily */
   BACKTEST_CRON: '30 15 * * *',        // 15:30 UTC = 21:00 IST

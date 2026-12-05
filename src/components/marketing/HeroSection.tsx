@@ -64,6 +64,10 @@ export default function HeroSection() {
             </Link>
           </div>
           <p className="mt-3 text-sm text-secondary">Free plan. No credit card needed.</p>
+          <nav aria-label="Institute access" className="mt-3 flex flex-wrap items-center justify-center gap-x-4 text-sm font-semibold text-accent">
+            <Link to="/org/login" className="inline-flex min-h-11 items-center rounded-lg hover:underline">Institute sign in</Link>
+            <Link to="/org/signup" className="inline-flex min-h-11 items-center rounded-lg hover:underline">Register an institute</Link>
+          </nav>
         </div>
 
         <div className="mt-8 sm:mt-10">

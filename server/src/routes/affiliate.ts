@@ -2,114 +2,13 @@ import { Router, Request, Response } from 'express';
 import { prisma } from '../db';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { logger } from '../lib/logger';
-import { PLAN_CONFIG } from '../lib/razorpay';
+import { COMMISSION_PERCENT, generateReferralCode } from '../domain/affiliate';
+import { MONTHLY_REWARD_PER_PRO } from '../lib/affiliatePricing';
+
+export { COMMISSION_PERCENT, generateReferralCode } from '../domain/affiliate';
+export { PRO_MONTHLY_PRICE, PRO_ANNUAL_PRICE, MONTHLY_REWARD_PER_PRO, computeCommission } from '../lib/affiliatePricing';
 
 const router = Router();
-
-// 20% Recurring Commission Model on Subscriptions — single pricing source from PLAN_CONFIG
-export const COMMISSION_PERCENT = 20; // 20% recurring
-export const PRO_MONTHLY_PRICE = Math.round(PLAN_CONFIG.PRO.monthly.amount / 100); // ₹1,499/mo Pro plan
-export const PRO_ANNUAL_PRICE = Math.round((PLAN_CONFIG.PRO.annual.amount / 100) * 12); // ₹14,388/yr Pro plan
-export const MONTHLY_REWARD_PER_PRO = Math.round((PRO_MONTHLY_PRICE * COMMISSION_PERCENT) / 100); // ₹300/mo
-
-export function computeCommission(planPriceInr: number = PRO_MONTHLY_PRICE, percent: number = COMMISSION_PERCENT): number {
-  return Math.round((planPriceInr * percent) / 100);
-}
-
-// ─── Reusable Affiliate Reward Function ─────────────────────────────────────
-// Called ONLY from services/billing.ts after a payment has been verified & atomically claimed.
-// Credits 20% commission of the ACTUAL amount paid to the referrer if the upgraded user was referred.
-export async function creditAffiliateReward(
-  userId: string,
-  planType: string = 'PRO',
-  paidAmountPaise?: number,
-): Promise<boolean> {
-  try {
-    const user = await (prisma as any).user.findUnique({
-      where: { id: userId },
-      select: { id: true, fullName: true, referredById: true },
-    });
-
-    if (!user || !user.referredById) return false;
-
-    // Prevent self-referral abuse
-    if (user.referredById === userId) {
-      logger.warn(`[Affiliate] Self-referral blocked for user ${userId}`);
-      return false;
-    }
-
-    const paidInr = typeof paidAmountPaise === 'number' && paidAmountPaise > 0
-      ? Math.round(paidAmountPaise / 100)
-      : PRO_MONTHLY_PRICE;
-    const referrerRewardAmount = computeCommission(paidInr, COMMISSION_PERCENT);
-
-    // Check if reward was already credited for this user+plan combo (idempotency)
-    const existingReward = await (prisma as any).affiliateEarning.findFirst({
-      where: {
-        affiliateId: user.referredById,
-        referredUserId: userId,
-        planType,
-      },
-    });
-    if (existingReward) {
-      logger.info(`[Affiliate] Reward already credited for user ${userId} plan ${planType} — skipping`);
-      return false;
-    }
-
-    await (prisma as any).affiliateEarning.create({
-      data: {
-        affiliateId: user.referredById,
-        referredUserId: userId,
-        amount: referrerRewardAmount,
-        currency: 'INR',
-        planType,
-        description: `20% recurring commission for ${user.fullName || 'referred trader'} upgrading to ${planType}`,
-        status: 'PAID',
-      },
-    });
-
-    // Notify the referrer
-    try {
-      await (prisma as any).notification.create({
-        data: {
-          userId: user.referredById,
-          title: '20% Affiliate Commission Credited! 🎉',
-          description: `You earned a 20% recurring commission of ₹${referrerRewardAmount} because ${user.fullName || 'a trader you referred'} upgraded to RiskRule ${planType}!`,
-          category: 'Trading',
-          priority: 'Success',
-          isRead: false,
-        },
-      });
-    } catch (notifErr) {
-      logger.warn('[Affiliate] Failed to send reward notification:', notifErr);
-    }
-
-    logger.info(`[Affiliate] Credited ₹${referrerRewardAmount} to referrer ${user.referredById} for user ${userId} upgrading to ${planType}`);
-    return true;
-  } catch (err) {
-    logger.error('[Affiliate] creditAffiliateReward error:', err);
-    return false;
-  }
-}
-
-
-// Helper to generate a unique, clean referral code
-export function generateReferralCode(fullName?: string | null, email?: string | null): string {
-  let prefix = 'RISK';
-  if (fullName && fullName.trim()) {
-    const clean = fullName.trim().replace(/[^a-zA-Z]/g, '').toUpperCase();
-    if (clean.length >= 3) {
-      prefix = clean.slice(0, 6);
-    }
-  } else if (email && email.trim()) {
-    const clean = email.split('@')[0].replace(/[^a-zA-Z]/g, '').toUpperCase();
-    if (clean.length >= 3) {
-      prefix = clean.slice(0, 6);
-    }
-  }
-  const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-  return `${prefix}${randomSuffix}`;
-}
 
 // GET /api/affiliate/stats — Authenticated user affiliate workspace stats
 router.get('/stats', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {

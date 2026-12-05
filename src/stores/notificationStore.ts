@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { api, BASE_URL } from '../lib/api';
+import { api } from '../lib/api';
+import { openServerEvents } from '../lib/serverEvents';
 import { useVoiceStore } from './voiceStore';
 
 export type NotificationCategory = 'Trading' | 'Risk' | 'Market' | 'AI' | 'Reports';
@@ -70,7 +71,7 @@ interface NotificationState {
   setSystemNotifCallback: (cb: ((item: NotificationItem) => void) | null) => void;
 }
 
-let eventSource: EventSource | null = null;
+let eventSource: ReturnType<typeof openServerEvents> | null = null;
 let sessionVersion = 0;
 let fetchVersion = 0;
 const seen = new Set<string>();
@@ -134,42 +135,37 @@ export const useNotificationStore = create<NotificationState>()(
         seen.clear();
         set({ owner: userId, notifications: [], arrivals: [], isPanelOpen: false, filter: 'All', isLoading: true, isConnected: false, error: null, actionError: null });
 
-        const url = new URL(`${BASE_URL}/notifications/stream`, window.location.href);
-        if (url.origin !== window.location.origin) {
-          const token = localStorage.getItem('token');
-          if (token && token !== 'cookie') url.searchParams.set('token', token);
-        }
+        const stream = openServerEvents('/notifications/stream', {
+          open: () => {
+            if (session !== sessionVersion) return;
+            set({ isConnected: true });
+            void get().fetchNotifications();
+          },
+          disconnect: () => {
+            if (session === sessionVersion) set({ isConnected: false });
+          },
+          message: (event) => {
+            if (session !== sessionVersion || event.type !== 'new_notification') return;
+            let parsed: NotificationItem & { createdAt?: string };
+            try { parsed = JSON.parse(event.data); } catch { return; }
+            if (!parsed || typeof parsed.id !== 'string' || !parsed.id || seen.has(parsed.id)) return;
 
-        const stream = new EventSource(url.href, { withCredentials: true });
-        eventSource = stream;
-        stream.onopen = () => {
-          if (session !== sessionVersion) return;
-          set({ isConnected: true });
-          void get().fetchNotifications();
-        };
-        stream.onerror = () => {
-          if (session === sessionVersion) set({ isConnected: false });
-        };
-        stream.addEventListener('new_notification', event => {
-          if (session !== sessionVersion) return;
-          let parsed: NotificationItem & { createdAt?: string };
-          try { parsed = JSON.parse(event.data); } catch { return; }
-          if (!parsed || typeof parsed.id !== 'string' || !parsed.id || seen.has(parsed.id)) return;
-
-          remember(parsed.id);
-          const createdAt = parsed.createdAt ? Date.parse(parsed.createdAt) : parsed.timestamp;
-          const item: NotificationItem = { ...parsed, timestamp: Number.isFinite(createdAt) ? createdAt : Date.now(), displayScope: parsed.displayScope ?? 'both' };
-          const inApp = !item.isRead && item.displayScope !== 'global';
-          set(state => ({
-            notifications: [item, ...state.notifications].slice(0, HISTORY_LIMIT),
-            arrivals: inApp ? [...state.arrivals, item].slice(-ARRIVAL_LIMIT) : state.arrivals,
-          }));
-          if (item.isRead) return;
-          get()._systemNotifCallback?.(item);
-          if (inApp) {
-            try { useVoiceStore.getState().speakNotification(item.title, item.description); } catch { /* Voice is optional. */ }
-          }
+            remember(parsed.id);
+            const createdAt = parsed.createdAt ? Date.parse(parsed.createdAt) : parsed.timestamp;
+            const item: NotificationItem = { ...parsed, timestamp: Number.isFinite(createdAt) ? createdAt : Date.now(), displayScope: parsed.displayScope ?? 'both' };
+            const inApp = !item.isRead && item.displayScope !== 'global';
+            set(state => ({
+              notifications: [item, ...state.notifications].slice(0, HISTORY_LIMIT),
+              arrivals: inApp ? [...state.arrivals, item].slice(-ARRIVAL_LIMIT) : state.arrivals,
+            }));
+            if (item.isRead) return;
+            get()._systemNotifCallback?.(item);
+            if (inApp) {
+              try { useVoiceStore.getState().speakNotification(item.title, item.description); } catch { /* Voice is optional. */ }
+            }
+          },
         });
+        eventSource = stream;
 
         void get().fetchNotifications();
         return () => {

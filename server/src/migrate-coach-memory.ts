@@ -1,15 +1,11 @@
 import dotenv from 'dotenv';
 dotenv.config();
-process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-
 import pkg from 'pg';
+import { databasePoolConfig } from './db/poolConfig';
 const { Pool } = pkg;
 
 (async () => {
-  const pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-    ssl: { rejectUnauthorized: false },
-  });
+  const pool = new Pool(databasePoolConfig(process.env.DATABASE_URL));
 
   const client = await pool.connect();
 

@@ -34,11 +34,11 @@ export function getRazorpay(): Razorpay {
 export const PLAN_CONFIG = {
   PRO: {
     monthly: { amount: 149900, label: 'PRO Monthly', period: 'monthly' },   // ₹1,499
-    annual:  { amount: 119900, label: 'PRO Annual',  period: 'yearly' },     // ₹1,199/mo × 12 = ₹14,388
+    annual:  { amount: 119900 * 12, label: 'PRO Annual', period: 'yearly' }, // ₹1,199/mo, billed yearly
   },
   ELITE: {
     monthly: { amount: 399900, label: 'ELITE Monthly', period: 'monthly' }, // ₹3,999
-    annual:  { amount: 319900, label: 'ELITE Annual',  period: 'yearly' },   // ₹3,199/mo × 12 = ₹38,388
+    annual:  { amount: 319900 * 12, label: 'ELITE Annual', period: 'yearly' }, // ₹3,199/mo, billed yearly
   },
 } as const;
 

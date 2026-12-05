@@ -15,6 +15,7 @@ import { container, btnPrimary } from '../marketing/MarketingBits';
 const navLinks = [
   { name: 'Workspace', path: '/workspace' },
   { name: 'Features', path: '/features' },
+  { name: 'Calculator', path: '/#calculator' },
   { name: 'AI coach', path: '/ai-coach' },
   { name: 'Pricing', path: '/pricing' },
   { name: 'FAQ', path: '/faq' },
@@ -34,6 +35,9 @@ const footerColumns = [
   {
     title: 'Resources',
     links: [
+      { name: 'Institute sign in', to: '/org/login' },
+      { name: 'Register an institute', to: '/org/signup' },
+      { name: 'Position size calculator', to: '/#calculator' },
       { name: 'FAQ', to: '/faq' },
       { name: 'Changelog', to: '/changelog' },
     ],
@@ -124,7 +128,7 @@ export default function MarketingLayout() {
             : 'border-transparent bg-canvas/60'
         )}
       >
-        <div className={cn(container, 'flex h-full items-center justify-between gap-6')}>
+        <div className={cn(container, 'flex h-full items-center justify-between gap-2 sm:gap-3')}>
           <Link to="/" className="shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label="RiskRule home">
             <Logo variant="full" size="md" />
           </Link>
@@ -147,18 +151,21 @@ export default function MarketingLayout() {
             ))}
           </nav>
 
-          <div className="hidden shrink-0 items-center gap-2 sm:flex">
-            {token ? (
-              <Link to="/app" className={cn(btnPrimary, 'h-10 px-4 text-sm')}>Open app</Link>
-            ) : (
-              <>
-                {path !== '/' && <button onClick={() => setBetaModalOpen(true)} className={cn(quietLink, 'hidden px-3 py-2 xl:inline')}>
-                  Join the beta
-                </button>}
-                <Link to="/login" className={cn(quietLink, 'px-3 py-2')}>Sign in</Link>
-                <Link to="/signup" className={cn(btnPrimary, 'h-10 px-4 text-sm')}>Start free</Link>
-              </>
-            )}
+          <div className="ml-auto flex shrink-0 items-center gap-1 lg:ml-0">
+            <Link to="/org/login" className={cn(quietLink, 'inline-flex min-h-11 items-center px-2 font-semibold text-accent lg:px-3')}>Institutes</Link>
+            <div className="hidden items-center gap-1 sm:flex">
+              {token ? (
+                <Link to="/app" className={cn(btnPrimary, 'h-10 px-4 text-sm')}>Open app</Link>
+              ) : (
+                <>
+                  {path !== '/' && <button onClick={() => setBetaModalOpen(true)} className={cn(quietLink, 'hidden px-3 py-2 2xl:inline')}>
+                    Join the beta
+                  </button>}
+                  <Link to="/login" className={cn(quietLink, 'px-3 py-2')}>Sign in</Link>
+                  <Link to="/signup" className={cn(btnPrimary, 'h-10 px-4 text-sm')}>Start free</Link>
+                </>
+              )}
+            </div>
           </div>
 
           <button
@@ -203,7 +210,12 @@ export default function MarketingLayout() {
               ))}
             </nav>
 
-            <div className="mt-10 flex flex-col gap-3">
+            <nav aria-label="Institute access" className="mt-6 flex flex-wrap justify-center gap-x-5">
+              <Link to="/org/login" className={cn(quietLink, 'inline-flex min-h-11 items-center text-accent')}>Institute sign in</Link>
+              <Link to="/org/signup" className={cn(quietLink, 'inline-flex min-h-11 items-center text-accent')}>Register an institute</Link>
+            </nav>
+
+            <div className="mt-5 flex flex-col gap-3">
               {token ? (
                 <Link to="/app" onClick={() => setMobileMenuOpen(false)} className={cn(btnPrimary, 'w-full')}>
                   Open app

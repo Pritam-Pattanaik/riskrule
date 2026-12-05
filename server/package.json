@@ -13,7 +13,8 @@
     "db:migrate": "prisma migrate deploy --schema prisma/schema.prisma",
     "db:pull": "prisma db pull --schema prisma/schema.prisma",
     "postinstall": "prisma generate --schema prisma/schema.prisma && prisma generate --schema prisma/pipeline.prisma",
-    "test": "tsx --test \"tests/security/**/*.test.ts\""
+    "test": "tsx --test \"tests/security/**/*.test.ts\" \"tests/org/**/*.test.ts\"",
+    "test:integration": "tsx --test \"tests/integration/**/*.test.ts\""
   },
   "keywords": [],
   "author": "",
@@ -21,6 +22,8 @@
   "type": "commonjs",
   "dependencies": {
     "@anthropic-ai/sdk": "^0.115.0",
+    "@aws-sdk/client-s3": "^3.1183.0",
+    "@aws-sdk/s3-request-presigner": "^3.1183.0",
     "@prisma/adapter-pg": "6.19.3",
     "@prisma/client": "^6.10.0",
     "@sentry/node": "^10.67.0",
@@ -42,7 +45,7 @@
     "jsonwebtoken": "^9.0.3",
     "morgan": "^1.11.0",
     "node-cron": "^4.6.0",
-    "nodemailer": "^9.0.6",
+    "nodemailer": "^10.6.3",
     "pg": "^8.21.0",
     "razorpay": "^2.9.8",
     "resend": "^6.20.0",
@@ -61,5 +64,11 @@
     "prisma": "6.19.3",
     "tsx": "^4.22.4",
     "typescript": "^5.6.3"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "deepmerge-ts": "8.0.2",
+      "effect": "3.22.1"
+    }
   }
 }

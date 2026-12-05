@@ -1,6 +1,9 @@
 import { Request, Response, NextFunction } from 'express';
-import { redis, cache } from '../lib/redis';
-import { logger } from '../lib/logger';
+import { ipKeyGenerator } from 'express-rate-limit';
+import { redis } from '../lib/redis';
+
+const MAX_MEMORY_RATE_LIMIT_KEYS = 10_000;
+const MEMORY_RATE_LIMIT_SWEEP_MS = 60_000;
 
 /**
  * LockService — Distributed sync lock and rate limiting.
@@ -24,6 +27,7 @@ interface RateLimitEntry {
 class LockService {
   private syncLocks = new Map<string, LockEntry>();
   private rateLimits = new Map<string, RateLimitEntry>();
+  private nextRateLimitSweepAt = 0;
   private readonly lockTimeoutMs = 60_000; // 60s auto-expire safety limit
 
   // ─── Sync Lock ────────────────────────────────────────────────────────────
@@ -58,9 +62,7 @@ class LockService {
 
   public authRateLimit(maxRequests = 20, windowMs = 15 * 60_000) {
     return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-      const ip = (
-        (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || 'unknown'
-      ).split(',')[0].trim();
+      const ip = ipKeyGenerator(req.ip ?? req.socket.remoteAddress ?? 'unknown');
 
       const key = `ratelimit:auth:${ip}`;
 
@@ -81,9 +83,22 @@ class LockService {
       } catch {
         // Redis unavailable — fall back to in-memory rate limit
         const now = Date.now();
+        if (now >= this.nextRateLimitSweepAt) {
+          for (const [key, entry] of this.rateLimits) {
+            if (now >= entry.resetAt) this.rateLimits.delete(key);
+          }
+          this.nextRateLimitSweepAt = now + MEMORY_RATE_LIMIT_SWEEP_MS;
+        }
         const entry = this.rateLimits.get(ip);
 
-        if (!entry || now > entry.resetAt) {
+        if (!entry && this.rateLimits.size >= MAX_MEMORY_RATE_LIMIT_KEYS) {
+          const retryAfterSec = Math.ceil((this.nextRateLimitSweepAt - now) / 1000);
+          res.set('Retry-After', String(retryAfterSec));
+          res.status(429).json({ error: 'Too many requests. Try again shortly.' });
+          return;
+        }
+
+        if (!entry || now >= entry.resetAt) {
           this.rateLimits.set(ip, { count: 1, resetAt: now + windowMs });
           return next();
         }

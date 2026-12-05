@@ -37,10 +37,8 @@ export default function ResetPassword() {
   // Password strength rules (identical to Signup page)
   const lengthValid = password.length >= 8;
   const upperValid = /[A-Z]/.test(password);
-  const lowerValid = /[a-z]/.test(password);
   const numberValid = /[0-9]/.test(password);
-  const specialValid = /[!@#$%^&*(),.?":{}|<>]/.test(password);
-  const passwordValid = lengthValid && upperValid && lowerValid && numberValid && specialValid;
+  const passwordValid = lengthValid && upperValid && numberValid;
   const passwordsMatch = password.length > 0 && confirmPassword.length > 0 && password === confirmPassword;
 
   // ── Verify Token on Mount ──────────────────────────────────────────────
@@ -305,18 +303,11 @@ export default function ResetPassword() {
             
             {/* ── Password Security Checklist (matches Signup) ── */}
             <div className="mt-2.5 p-3.5 rounded-xl bg-surface-0 border border-border shadow-xs">
-              <div className="flex items-center justify-between text-[11px] font-mono-stat font-bold text-secondary uppercase mb-2 pb-1.5 border-b border-border/50">
-                <span>ENCRYPTION RULES CHECKLIST</span>
-                <span className={passwordValid ? "text-success" : "text-tertiary"}>
-                  {passwordValid ? "COMPACT VERIFIED" : "PENDING"}
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-x-2 gap-y-1.5">
+              <p className="mb-2 text-xs font-semibold text-secondary">Password requirements</p>
+              <div className="flex flex-wrap gap-x-3 gap-y-1.5">
                 <Rule valid={lengthValid} text="8+ characters" />
                 <Rule valid={upperValid} text="1 uppercase letter" />
-                <Rule valid={lowerValid} text="1 lowercase letter" />
                 <Rule valid={numberValid} text="1 digit (0-9)" />
-                <Rule valid={specialValid} text="1 symbol (!@#$...)" />
               </div>
             </div>
           </div>

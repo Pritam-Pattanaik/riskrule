@@ -1288,8 +1288,8 @@ body:has(.trading-desk) :is(input:not([type=checkbox]):not([type=radio]):not([ty
   font-size: 1rem;
 }
 
-.account-entry-signup input:not([type="checkbox"]) {
-  height: 2.75rem;
+.account-entry {
+  --account-forest: #122b24;
 }
 
 .landing-close {

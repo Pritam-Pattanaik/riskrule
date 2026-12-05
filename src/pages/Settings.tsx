@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Shield, AlertTriangle, LogOut, Trash2, RefreshCw, BookOpen,
+  Shield, LogOut, Trash2, RefreshCw, BookOpen,
   Check, Key, Link2, User, Target, ChevronDown, Lock, Download,
   Zap, Bell, Sparkles, Server, Cpu, Clock, Plus, Search, Star,
   ListChecks, FileText, CheckCircle2, Info, X, Compass, Lightbulb, Eye,
@@ -56,8 +56,6 @@ export default function Settings() {
   const [maxLossPerTrade, setMaxLossPerTrade] = useState<string>(rules?.maxLossPerTrade?.toString() || '750');
   const [allowedInstruments, setAllowedInstruments] = useState<string[]>(rules?.allowedInstruments || ['CE', 'PE', 'FUT']);
   const [allowedMarkets, setAllowedMarkets] = useState<string[]>(rules?.allowedMarkets || ['F&O', 'NSE']);
-  const [killSwitchEnabled, setKillSwitchEnabled] = useState<boolean>(rules?.killSwitchEnabled || false);
-  const [syncCadence, setSyncCadence] = useState<string>(rules?.syncCadence || 'PERIODIC_15M');
   const [rulesDescription, setRulesDescription] = useState<string>(rules?.description || '');
   const [customRulesList, setCustomRulesList] = useState<string[]>(rules?.customRules || []);
   const [selectedRuleCategory, setSelectedRuleCategory] = useState<string>('all');
@@ -77,8 +75,6 @@ export default function Settings() {
       setMaxLossPerTrade(rules.maxLossPerTrade?.toString() || '');
       setAllowedInstruments(rules.allowedInstruments || []);
       setAllowedMarkets(rules.allowedMarkets || []);
-      setKillSwitchEnabled(rules.killSwitchEnabled || false);
-      setSyncCadence(rules.syncCadence || 'PERIODIC_15M');
       setRulesDescription(rules.description || '');
       setCustomRulesList(Array.isArray(rules.customRules) ? rules.customRules : []);
     }
@@ -191,8 +187,6 @@ export default function Settings() {
       maxLossPerTrade: maxLossPerTrade ? parseFloat(maxLossPerTrade) : null,
       allowedInstruments: allowedInstruments.length ? allowedInstruments : null,
       allowedMarkets: allowedMarkets.length ? allowedMarkets : null,
-      killSwitchEnabled: killSwitchEnabled,
-      syncCadence: syncCadence as any,
       description: rulesDescription || null,
       customRules: customRulesList,
     });
@@ -245,13 +239,13 @@ export default function Settings() {
   };
 
   const handleDownloadLedgerArchive = (format: 'json' | 'csv') => {
-    notify.success(`Exporting encrypted ${format.toUpperCase()} trade ledger & AI evaluation memory...`);
+    notify.success(`Exporting ${format.toUpperCase()} trade ledger & AI evaluation memory...`);
     const trades = useTradeStore.getState().trades || [];
     const realExport = {
       timestamp: new Date().toISOString(),
       account: profile?.email || 'trader@RiskRule.in',
       connectionsCount: connections.length,
-      riskRules: { maxDailyLoss, maxLossPerTrade, killSwitchEnabled },
+      riskRules: { maxDailyLoss, maxLossPerTrade },
       executionsCount: trades.length,
       executions: trades.map(t => ({
         id: t.id,
@@ -400,65 +394,10 @@ export default function Settings() {
         </div>
       )}
 
-      {/* TAB 2: RISK & DISCIPLINE RULES (WITH PROP KILL-SWITCH & 36+ PRE-BUILT RULES) */}
+      {/* TAB 2: RISK & DISCIPLINE RULES */}
       {activeTab === 'rules' && (
         <div className="space-y-6 animate-fadeIn">
           
-          {/* Emergency Prop-Trading Kill-Switch Card */}
-          <div className={cn(
-            'p-6 rounded-3xl border transition-all duration-300 shadow-lg',
-            killSwitchEnabled 
-              ? 'bg-gradient-to-r from-danger/15 via-surface-1 to-surface-1 border-danger/40 ring-1 ring-danger/30' 
-              : 'bg-surface-1 border-border'
-          )}>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-              <div className="flex items-start gap-4">
-                <div className={cn(
-                  'w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 border shadow-md',
-                  killSwitchEnabled ? 'bg-danger text-white border-danger font-black' : 'bg-surface-2 text-tertiary border-border'
-                )}>
-                  <AlertTriangle size={24} className={killSwitchEnabled ? 'animate-bounce' : ''} />
-                </div>
-                <div className="space-y-1 max-w-xl">
-                  <div className="flex items-center gap-2">
-                    <h4 className="font-display font-bold text-lg text-primary">Emergency Prop-Trading Kill-Switch</h4>
-                    <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-danger/10 text-danger border border-danger/25">
-                      INSTITUTIONAL GUARD
-                    </span>
-                  </div>
-                  <p className="text-xs text-tertiary leading-relaxed">
-                    When enabled, breaching your Daily Maximum Loss threshold automatically triggers a mandatory 24-hour application cool-off lock, halting impulsive revenge trading and AI override entries.
-                  </p>
-                </div>
-              </div>
-
-              {/* Master Toggle Switch */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (!killSwitchEnabled) {
-                    if (window.confirm("Activate Emergency Prop-Trading Kill-Switch? Reaching Max Daily Loss will lock manual override order creation for 24 hours to enforce emotional reset.")) {
-                      setKillSwitchEnabled(true);
-                    }
-                  } else {
-                    setKillSwitchEnabled(false);
-                  }
-                }}
-                className={cn(
-                  'w-16 h-9 rounded-full transition-colors duration-200 focus:outline-none p-1 shrink-0 shadow-inner relative',
-                  killSwitchEnabled ? 'bg-danger' : 'bg-surface-3 border border-border'
-                )}
-              >
-                <div className={cn(
-                  'w-7 h-7 rounded-full bg-white shadow-md transform transition-transform duration-200 flex items-center justify-center text-[10px] font-bold',
-                  killSwitchEnabled ? 'translate-x-7 text-danger' : 'translate-x-0 text-tertiary'
-                )}>
-                  {killSwitchEnabled ? 'ON' : 'OFF'}
-                </div>
-              </button>
-            </div>
-          </div>
-
           {/* SECTION 1: TRADING MANIFESTO & DISCIPLINE PHILOSOPHY (DESCRIPTION) */}
           <div className="card p-7 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border pb-4">
@@ -776,10 +715,10 @@ export default function Settings() {
           <div className="card p-7 space-y-6">
             <div>
               <h4 className="font-display font-bold text-base text-primary">Session Windows & Quantitative Thresholds</h4>
-              <p className="text-xs text-tertiary mt-0.5">Configure your active NSE trading session hours, maximum loss limits, and automated background polling cadence.</p>
+              <p className="text-xs text-tertiary mt-0.5">Set your trading hours and loss limits for session review.</p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="text-[11px] font-bold uppercase tracking-widest text-tertiary mb-1.5 block">Session Start (IST)</label>
                 <input type="time" value={windowStart} onChange={e => setWindowStart(e.target.value)} className={inputCls} />
@@ -787,15 +726,6 @@ export default function Settings() {
               <div>
                 <label className="text-[11px] font-bold uppercase tracking-widest text-tertiary mb-1.5 block">Session End (IST)</label>
                 <input type="time" value={windowEnd} onChange={e => setWindowEnd(e.target.value)} className={inputCls} />
-              </div>
-              <div>
-                <label className="text-[11px] font-bold uppercase tracking-widest text-tertiary mb-1.5 block">Automated Sync Cadence</label>
-                <select value={syncCadence} onChange={e => setSyncCadence(e.target.value)} className={cn(inputCls, 'appearance-none cursor-pointer text-xs font-sans')}>
-                  <option value="STREAMING_REALTIME">⚡ Real-Time WebSockets (9:15-15:30)</option>
-                  <option value="PERIODIC_15M">🕒 Periodic Interval (Every 15 mins)</option>
-                  <option value="EOD_CLOSE">🌆 Post-Market Close (16:00 IST)</option>
-                  <option value="MANUAL">🔒 Manual Sync Only</option>
-                </select>
               </div>
             </div>
 
