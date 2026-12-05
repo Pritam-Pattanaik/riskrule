@@ -212,6 +212,10 @@ class SignalWorker {
     const toRemove: Response[] = [];
 
     for (const res of clients) {
+      if (res.destroyed || res.writableEnded) {
+        toRemove.push(res);
+        continue;
+      }
       try {
         res.write(data);
       } catch (_err) {

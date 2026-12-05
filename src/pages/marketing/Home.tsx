@@ -4,6 +4,7 @@ import LandingTagline from '../../components/marketing/LandingTagline';
 import LeakCalculatorSection from '../../components/marketing/LeakCalculatorSection';
 import WhoItsForSection from '../../components/marketing/WhoItsForSection';
 import TraderJourneySection from '../../components/marketing/TraderJourneySection';
+import RiskCalculator from '../../components/marketing/RiskCalculator';
 import BentoGridSection from '../../components/marketing/BentoGridSection';
 import AICoachSection from '../../components/marketing/AICoachSection';
 import PricingSection from '../../components/marketing/PricingSection';
@@ -21,6 +22,7 @@ export default function Home() {
       <BentoGridSection />
       <LandingTagline />
       <TraderJourneySection />
+      <RiskCalculator />
       <AICoachSection />
       <WhoItsForSection />
       <LeakCalculatorSection />

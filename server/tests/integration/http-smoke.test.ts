@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import type { Server } from 'node:http';
+import { after, before, test } from 'node:test';
+import { stubPrisma } from '../helpers/stubPrisma';
+
+let server: Server | undefined;
+let baseUrl: string;
+let prisma: typeof import('../../src/db').prisma;
+let signAccessToken: typeof import('../../src/lib/jwt').signAccessToken;
+const userId = '00000000-0000-4000-8000-000000000001';
+const orgId = '00000000-0000-4000-8000-000000000002';
+const tradeId = '00000000-0000-4000-8000-000000000003';
+const memberId = '00000000-0000-4000-8000-000000000004';
+const batchId = '00000000-0000-4000-8000-000000000005';
+
+before(async () => {
+  process.env.NODE_ENV = 'production';
+  process.env.ENABLE_BACKGROUND_WORKERS = 'false';
+  process.env.SENTRY_DSN = '';
+  process.env.DATABASE_URL = 'postgresql://fixture@127.0.0.1:1/fixture';
+  process.env.PIPELINE_DATABASE_URL = process.env.DATABASE_URL;
+  process.env.REDIS_URL = 'redis://127.0.0.1:1';
+  process.env.JWT_SECRET = randomBytes(48).toString('base64url');
+  process.env.CSRF_SECRET = randomBytes(48).toString('base64url');
+  process.env.BROKER_ENCRYPTION_KEY = randomBytes(48).toString('base64url');
+
+  const { default: app } = await import('../../src/index');
+  ({ prisma } = await import('../../src/db'));
+  ({ signAccessToken } = await import('../../src/lib/jwt'));
+  server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  baseUrl = `http://127.0.0.1:${address.port}/api`;
+});
+
+after(async () => {
+  if (!server?.listening) return;
+  await new Promise<void>((resolve, reject) => {
+    server!.close((error) => error ? reject(error) : resolve());
+  });
+});
+
+test('real middleware serves health and CSRF and rejects an unprotected mutation', async () => {
+  const health = await fetch(`${baseUrl}/health`);
+  assert.equal(health.status, 200);
+  assert.equal((await health.json()).status, 'ok');
+  const csrf = await fetch(`${baseUrl}/auth/csrf`);
+  assert.equal(csrf.status, 200);
+  assert.equal(typeof (await csrf.json()).csrfToken, 'string');
+  const response = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).code, 'INVALID_CSRF_TOKEN');
+  assert.equal((await fetch(`${baseUrl}/trades`)).status, 401);
+});
+
+test('Admin can load a bounded organization page while revenue requires Super Admin', async (t) => {
+  stubPrisma(t, prisma.user, 'findUnique', async () => ({
+    id: userId, tokenVersion: 1, role: 'ADMIN', plan: 'FREE', mustChangePassword: false, orgMemberships: [],
+  }));
+  const list = stubPrisma(t, prisma.organization, 'findMany', async (_args: unknown) => [{
+    id: orgId, name: 'Fixture Academy', orgCode: 'FIXTURE', owner: null, status: 'TRIAL', planType: 'ORG_TRIAL',
+    seatLimit: 5, staffLimit: 2, storageUsedBytes: 0n, storageLimitBytes: 1024n,
+  }]);
+  stubPrisma(t, prisma.organization, 'count', async () => 6);
+  stubPrisma(t, prisma.organizationMember, 'groupBy', async () => [
+    { organizationId: orgId, role: 'STUDENT', _count: { _all: 3 } },
+    { organizationId: orgId, role: 'TEACHER', _count: { _all: 1 } },
+  ]);
+  stubPrisma(t, prisma.orgPayment, 'groupBy', async () => [{ organizationId: orgId, _sum: { amount: 129900 } }]);
+  const headers = { authorization: `Bearer ${signAccessToken({ id: userId, tokenVersion: 1 })}` };
+  const response = await fetch(`${baseUrl}/admin/organizations?q=Fixture&page=2&pageSize=5`, { headers });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.total, 6);
+  assert.equal(body.page, 2);
+  assert.equal(body.organizations[0].activeStudents, 3);
+  assert.equal(body.organizations[0].activeStaff, 1);
+  assert.equal(body.organizations[0].totalRevenueInr, 1299);
+  assert.equal((list.mock.calls[0].arguments[0] as { take: number }).take, 5);
+  assert.equal((await fetch(`${baseUrl}/admin/organizations?pageSize=200`, { headers })).status, 400);
+  assert.equal((await fetch(`${baseUrl}/admin/revenue/summary`, { headers })).status, 403);
+});
+
+test('student feedback is scoped to an owned trade in the active academy', async (t) => {
+  stubPrisma(t, prisma.user, 'findUnique', async () => ({
+    id: userId, tokenVersion: 1, role: 'USER', plan: 'FREE', mustChangePassword: false, orgMemberships: [{ id: 'member' }],
+  }));
+  stubPrisma(t, prisma.organizationMember, 'findUnique', async () => ({
+    userId, status: 'ACTIVE', role: 'STUDENT', orgLoginId: 'ST-01', teacherBatches: [], studentBatches: [],
+    organization: { status: 'ACTIVE', trialEndsAt: null, subscriptions: [], staffHidePnl: true },
+  }));
+  let recordVisible = true;
+  const trade = stubPrisma(t, prisma.trade, 'findFirst', async (_args: unknown) => recordVisible
+    ? { id: tradeId, userId, symbol: 'NIFTY', date: new Date('2026-12-03') }
+    : null);
+  stubPrisma(t, prisma.mentorReview, 'findMany', async () => [{ id: 'fixture-review', feedback: 'Review your entry timing.' }]);
+  const headers = { authorization: `Bearer ${signAccessToken({ id: userId, tokenVersion: 1, orgId })}` };
+  const path = `${baseUrl}/mentor-reviews/trade/${tradeId}`;
+  const response = await fetch(path, { headers });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).reviews[0].feedback, 'Review your entry timing.');
+  assert.deepEqual((trade.mock.calls[0].arguments[0] as { where: object }).where, { id: tradeId, organizationId: orgId });
+  recordVisible = false;
+  assert.equal((await fetch(path, { headers })).status, 404);
+});
+
+test('academy owners can replace assignments as one scoped operation', async (t) => {
+  let role = 'ORG_OWNER';
+  stubPrisma(t, prisma.user, 'findUnique', async () => ({
+    id: userId, tokenVersion: 1, role: 'USER', plan: 'FREE', mustChangePassword: false, orgMemberships: [{ id: memberId }],
+  }));
+  stubPrisma(t, prisma.organizationMember, 'findUnique', async () => ({
+    userId, status: 'ACTIVE', role, orgLoginId: 'ORG-01', teacherBatches: [],
+    organization: { status: 'ACTIVE', trialEndsAt: null, subscriptions: [], staffHidePnl: true },
+  }));
+
+  const scope = t.mock.fn(async (_args: unknown) => ({ role: 'STUDENT' }));
+  const remove = t.mock.fn(async (_args: unknown) => ({ count: 1 }));
+  const add = t.mock.fn(async (_args: unknown) => ({ count: 1 }));
+  const audit = t.mock.fn(async (_args: unknown) => ({ id: 'fixture-audit' }));
+  const tx = {
+    $queryRaw: async () => [{ id: memberId }],
+    organizationMember: { findFirst: scope },
+    batch: { count: async () => 1 },
+    batchStudent: { deleteMany: remove, createMany: add },
+    auditLog: { create: audit },
+  };
+  const transaction = stubPrisma(t, prisma, '$transaction', async (run: (db: typeof tx) => Promise<void>) => run(tx));
+
+  const csrf = await fetch(`${baseUrl}/auth/csrf`);
+  const { csrfToken } = await csrf.json();
+  const cookie = csrf.headers.getSetCookie().map((header) => header.split(';')[0]).join('; ');
+  const headers = {
+    authorization: `Bearer ${signAccessToken({ id: userId, orgId, tokenVersion: 1 })}`,
+    'content-type': 'application/json',
+    'csrf-token': csrfToken,
+    cookie,
+  };
+  const replace = () => fetch(`${baseUrl}/org/members/${memberId}/batches`, {
+    method: 'PUT', headers, body: JSON.stringify({ batchIds: [batchId, batchId] }),
+  });
+
+  const response = await replace();
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).batchIds, [batchId]);
+  assert.equal(transaction.mock.callCount(), 1);
+  assert.equal((scope.mock.calls[0].arguments[0] as { where: { organizationId: string } }).where.organizationId, orgId);
+  assert.deepEqual(remove.mock.calls[0].arguments[0], { where: { memberId, batchId: { notIn: [batchId] } } });
+  assert.deepEqual(add.mock.calls[0].arguments[0], { data: [{ memberId, batchId }], skipDuplicates: true });
+  assert.equal(audit.mock.callCount(), 1);
+
+  role = 'TEACHER';
+  assert.equal((await replace()).status, 403);
+  assert.equal(transaction.mock.callCount(), 1);
+});

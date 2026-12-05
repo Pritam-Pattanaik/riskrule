@@ -62,6 +62,11 @@ interface TradeState {
   clearAll: () => void;
 }
 
+function activeTradeScope() {
+  const { user, organization } = useAuthStore.getState();
+  return user ? `${user.id}:${organization?.id ?? ''}` : null;
+}
+
 export const useTradeStore = create<TradeState>((set) => ({
   trades: [],
   loadedFor: null,
@@ -91,8 +96,10 @@ export const useTradeStore = create<TradeState>((set) => ({
   },
 
   addTrade: async (tradeData) => {
+    const scope = activeTradeScope();
     try {
       const raw = await api.post<any>('/trades', tradeData);
+      if (!scope || scope !== activeTradeScope()) return;
       const newTrade = normalize(raw);
       set((state) => ({ trades: [newTrade, ...state.trades] }));
       useAnalyticsStore.getState().invalidate();
@@ -104,8 +111,10 @@ export const useTradeStore = create<TradeState>((set) => ({
   },
 
   updateTrade: async (id, updates) => {
+    const scope = activeTradeScope();
     try {
       const raw = await api.patch<any>(`/trades/${id}`, updates);
+      if (!scope || scope !== activeTradeScope()) return;
       const updated = normalize(raw);
       set((state) => ({
         trades: state.trades.map((t) => (t.id === id ? updated : t)),
@@ -119,15 +128,12 @@ export const useTradeStore = create<TradeState>((set) => ({
   },
 
   deleteTrade: async (id) => {
-    try {
-      await api.delete(`/trades/${id}`);
-      set((state) => ({ trades: state.trades.filter((t) => t.id !== id) }));
-      useAnalyticsStore.getState().invalidate();
-      useAnalyticsStore.getState().fetchAnalytics().catch(() => {});
-    } catch (err: any) {
-      console.error('deleteTrade error:', err);
-      set({ error: err.message });
-    }
+    const scope = activeTradeScope();
+    await api.delete(`/trades/${id}`);
+    if (!scope || scope !== activeTradeScope()) return;
+    set((state) => ({ trades: state.trades.filter((t) => t.id !== id) }));
+    useAnalyticsStore.getState().invalidate();
+    useAnalyticsStore.getState().fetchAnalytics().catch(() => {});
   },
 
   clearAll: () => set({ trades: [], loadedFor: null, dailySummaries: {}, error: null, loading: false }),

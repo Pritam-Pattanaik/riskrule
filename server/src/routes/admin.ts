@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import { prisma } from '../db';
 import { authenticate, requireRoles, AuthRequest } from '../middleware/auth';
+import { sanitizeBrokerConnection } from '../lib/crypto';
 
 const router = Router();
 
@@ -634,7 +635,7 @@ router.get('/brokers', authenticate, requireRoles(['SUPER_ADMIN']), async (_req:
       inactive: connections.filter(c => !c.isActive).length,
     };
 
-    res.json({ connections, stats });
+    res.json({ connections: connections.map(sanitizeBrokerConnection), stats });
   } catch (err: any) {
     console.error('Admin brokers error:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -1484,6 +1485,255 @@ router.get('/affiliates/referrals', authenticate, requireRoles(['SUPER_ADMIN']),
     });
   } catch (err: any) {
     console.error('Admin affiliate referrals error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Super-Admin Organization Control Plane
+// ═══════════════════════════════════════════════════════════════════════════════
+
+// GET /api/admin/organizations — List all training organizations with seat, R2, AI & billing summary
+router.get('/organizations', authenticate, requireRoles(['SUPER_ADMIN', 'ADMIN']), async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const page = Number(req.query.page ?? 1);
+    const pageSize = Number(req.query.pageSize ?? 25);
+    const search = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!Number.isInteger(page) || page < 1 || page > 100_000 ||
+        !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100 || search.length > 100 ||
+        (req.query.q !== undefined && typeof req.query.q !== 'string')) {
+      res.status(400).json({ error: 'Invalid organization filters.' });
+      return;
+    }
+
+    const contains = { contains: search, mode: 'insensitive' as const };
+    const where = search
+      ? { OR: [{ name: contains }, { orgCode: contains }, { owner: { email: contains } }] }
+      : {};
+    const [orgs, total] = await Promise.all([
+      prisma.organization.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        include: { owner: { select: { id: true, fullName: true, email: true } } },
+      }),
+      prisma.organization.count({ where }),
+    ]);
+
+    if (orgs.length === 0) {
+      res.json({ organizations: [], page, pageSize, total });
+      return;
+    }
+
+    const ids = orgs.map((org) => org.id);
+    const [members, payments] = await Promise.all([
+      prisma.organizationMember.groupBy({
+        by: ['organizationId', 'role'],
+        where: { organizationId: { in: ids }, status: 'ACTIVE' },
+        _count: { _all: true },
+      }),
+      prisma.orgPayment.groupBy({
+        by: ['organizationId'],
+        where: { organizationId: { in: ids }, status: 'captured' },
+        _sum: { amount: true },
+      }),
+    ]);
+    const seatsByOrg = new Map<string, { students: number; staff: number }>();
+    for (const group of members) {
+      const counts = seatsByOrg.get(group.organizationId) ?? { students: 0, staff: 0 };
+      if (group.role === 'STUDENT') counts.students += group._count._all;
+      else counts.staff += group._count._all;
+      seatsByOrg.set(group.organizationId, counts);
+    }
+    const revenueByOrg = new Map(payments.map((group) => [group.organizationId, group._sum.amount ?? 0]));
+
+    const formatted = orgs.map((o) => {
+      const seats = seatsByOrg.get(o.id);
+
+      return {
+        id: o.id,
+        name: o.name,
+        orgCode: o.orgCode,
+        status: o.status,
+        planType: o.planType,
+        owner: o.owner,
+        activeStudents: seats?.students ?? 0,
+        seatLimit: o.seatLimit,
+        activeStaff: seats?.staff ?? 0,
+        staffLimit: o.staffLimit,
+        storageUsedBytes: o.storageUsedBytes.toString(),
+        storageLimitBytes: o.storageLimitBytes.toString(),
+        aiCreditsUsed: o.aiCreditsUsed,
+        aiCreditsLimit: o.aiCreditsLimit,
+        totalRevenueInr: (revenueByOrg.get(o.id) ?? 0) / 100,
+        trialEndsAt: o.trialEndsAt,
+        createdAt: o.createdAt,
+      };
+    });
+
+    res.json({ organizations: formatted, page, pageSize, total });
+  } catch (err: any) {
+    console.error('Admin organizations error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/admin/organizations/:id — Organization deep inspection (no raw broker secrets)
+router.get('/organizations/:id', authenticate, requireRoles(['SUPER_ADMIN', 'ADMIN']), async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const orgId = String(req.params.id);
+    const [org, batches, subscriptions, payments] = await Promise.all([
+      prisma.organization.findUnique({
+        where: { id: orgId },
+        include: {
+          owner: { select: { id: true, fullName: true, email: true, phoneNumber: true } },
+          members: {
+            include: { user: { select: { id: true, fullName: true, email: true, isSyntheticEmail: true } } },
+            orderBy: { joinedAt: 'desc' },
+          },
+        },
+      }),
+      prisma.batch.findMany({
+        where: { organizationId: orgId },
+        include: { _count: { select: { students: true, teachers: true } } },
+      }),
+      prisma.orgSubscription.findMany({
+        where: { organizationId: orgId },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.orgPayment.findMany({
+        where: { organizationId: orgId },
+        orderBy: { createdAt: 'desc' },
+        take: 25,
+      }),
+    ]);
+
+    if (!org) {
+      res.status(404).json({ error: 'Organization not found' });
+      return;
+    }
+
+    res.json({
+      organization: {
+        ...org,
+        storageUsedBytes: org.storageUsedBytes.toString(),
+        storageLimitBytes: org.storageLimitBytes.toString(),
+        members: org.members.map((m) => ({
+          id: m.id,
+          userId: m.userId,
+          role: m.role,
+          orgLoginId: m.orgLoginId,
+          status: m.status,
+          fullName: m.user.fullName,
+          email: m.user.isSyntheticEmail ? null : m.user.email,
+        })),
+      },
+      batches,
+      subscriptions,
+      payments: payments.map((p) => ({ ...p, amount: p.amount / 100 })),
+    });
+  } catch (err: any) {
+    console.error('Admin organization detail error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// PATCH /api/admin/organizations/:id/controls — Suspend/activate org or override quotas (SUPER_ADMIN)
+router.patch('/organizations/:id/controls', authenticate, requireRoles(['SUPER_ADMIN']), async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const orgId = String(req.params.id);
+    const { status, seatLimit, staffLimit, storageLimitBytes, aiCreditsLimit, trialEndsAt } = req.body;
+
+    const existing = await prisma.organization.findUnique({ where: { id: orgId } });
+    if (!existing) {
+      res.status(404).json({ error: 'Organization not found' });
+      return;
+    }
+
+    const updateData: any = { updatedAt: new Date() };
+    if (status && ['TRIAL', 'ACTIVE', 'SUSPENDED'].includes(status)) updateData.status = status;
+    if (seatLimit !== undefined && Number.isInteger(Number(seatLimit)) && Number(seatLimit) >= 0) {
+      updateData.seatLimit = Number(seatLimit);
+    }
+    if (staffLimit !== undefined && Number.isInteger(Number(staffLimit)) && Number(staffLimit) >= 0) {
+      updateData.staffLimit = Number(staffLimit);
+    }
+    if (storageLimitBytes !== undefined && BigInt(storageLimitBytes) >= BigInt(0)) {
+      updateData.storageLimitBytes = BigInt(storageLimitBytes);
+    }
+    if (aiCreditsLimit !== undefined && Number.isInteger(Number(aiCreditsLimit)) && Number(aiCreditsLimit) >= 0) {
+      updateData.aiCreditsLimit = Number(aiCreditsLimit);
+    }
+    if (trialEndsAt !== undefined) {
+      updateData.trialEndsAt = trialEndsAt ? new Date(trialEndsAt) : null;
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const org = await tx.organization.update({
+        where: { id: orgId },
+        data: updateData,
+      });
+
+      await tx.auditLog.create({
+        data: {
+          adminId: req.userId!,
+          action: 'ADMIN_ORG_CONTROLS_UPDATED',
+          targetType: 'ORGANIZATION',
+          targetId: orgId,
+          details: JSON.stringify({
+            status: org.status,
+            seatLimit: org.seatLimit,
+            staffLimit: org.staffLimit,
+            aiCreditsLimit: org.aiCreditsLimit,
+          }),
+        },
+      });
+
+      return org;
+    });
+
+    res.json({
+      organization: {
+        ...updated,
+        storageUsedBytes: updated.storageUsedBytes.toString(),
+        storageLimitBytes: updated.storageLimitBytes.toString(),
+      },
+    });
+  } catch (err: any) {
+    console.error('Admin org controls error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/admin/revenue/summary — Split B2C individual revenue vs B2B organization revenue
+router.get('/revenue/summary', authenticate, requireRoles(['SUPER_ADMIN']), async (_req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const [b2cAgg, b2bAgg, orgCount, activeOrgSeats] = await Promise.all([
+      prisma.payment.aggregate({
+        where: { status: 'captured' },
+        _sum: { amount: true },
+        _count: { id: true },
+      }),
+      prisma.orgPayment.aggregate({
+        where: { status: 'captured' },
+        _sum: { amount: true },
+        _count: { id: true },
+      }),
+      prisma.organization.count(),
+      prisma.organizationMember.count({ where: { role: 'STUDENT', status: 'ACTIVE' } }),
+    ]);
+
+    const b2cInr = (b2cAgg._sum.amount ?? 0) / 100;
+    const b2bInr = (b2bAgg._sum.amount ?? 0) / 100;
+
+    res.json({
+      b2c: { revenueInr: b2cInr, capturedPayments: b2cAgg._count.id },
+      b2b: { revenueInr: b2bInr, capturedPayments: b2bAgg._count.id, totalOrganizations: orgCount, activeOrgSeats },
+      totalRevenueInr: b2cInr + b2bInr,
+    });
+  } catch (err: any) {
+    console.error('Admin revenue summary error:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

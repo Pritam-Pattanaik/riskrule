@@ -19,7 +19,7 @@ function relativeTime(date: Date): string {
   return `${Math.floor(diff / 86400)}d ago`;
 }
 
-export default function Header({ onSearch }: { onSearch?: () => void }) {
+export default function Header({ onSearch, showNotifications = false }: { onSearch?: () => void; showNotifications?: boolean }) {
   const location = useLocation();
   const { setSidebarOpen } = useUIStore();
   const connections = useBrokerStore(state => state.connections);
@@ -78,11 +78,11 @@ export default function Header({ onSearch }: { onSearch?: () => void }) {
 
         {/* Right — search and sync status */}
         <div className="flex items-center gap-2 shrink-0 ml-auto">
-          <button type="button" aria-label={unread ? 'Notifications, unread alerts' : 'Notifications'} data-notification-trigger onClick={() => setPanelOpen(true)}
+          {showNotifications && <button type="button" aria-label={unread ? 'Notifications, unread alerts' : 'Notifications'} data-notification-trigger onClick={() => setPanelOpen(true)}
             className="relative flex h-10 w-9 items-center justify-center rounded-lg text-secondary hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent lg:hidden">
             <Bell size={18} aria-hidden="true" />
             {unread && <span aria-hidden="true" className="absolute right-2 top-2 h-2 w-2 rounded-full border border-surface bg-accent" />}
-          </button>
+          </button>}
           {onSearch && (
             <button
               onClick={onSearch}

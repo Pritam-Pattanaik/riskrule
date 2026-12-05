@@ -1,12 +1,25 @@
 import { Router, Response } from 'express';
 import { prisma } from '../db';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { resolveEffectiveRulesForUser } from '../services/orgRuleService';
 
 const router = Router();
 
 // GET /api/trading-rules
 router.get('/', authenticate, async (req: AuthRequest, res: Response): Promise<any> => {
   try {
+    if (req.orgId) {
+      const resolved = await resolveEffectiveRulesForUser(req.userId!, req.orgId);
+      if (!resolved.personal && !resolved.batchTemplate) {
+        return res.json(null);
+      }
+      return res.json({
+        ...(resolved.personal || {}),
+        ...resolved.effective,
+        batchTemplate: resolved.batchTemplate,
+      });
+    }
+
     const rules = await prisma.tradingRule.findUnique({
       where: { userId: req.userId! },
     });
@@ -27,7 +40,7 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response): Promise<
       description, customRules,
     } = req.body;
 
-    const payload: any = {
+    let payload: any = {
       windowStart: windowStart || null,
       windowEnd: windowEnd || null,
       maxTradesPerDay: maxTradesPerDay || null,
@@ -39,6 +52,34 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response): Promise<
       customRules: Array.isArray(customRules) ? customRules : [],
       updatedAt: new Date(),
     };
+
+    if (req.orgId) {
+      const { batchTemplate } = await resolveEffectiveRulesForUser(req.userId!, req.orgId);
+      if (batchTemplate?.floorLocked) {
+        const { mergeBatchAndStudentRules } = await import('../lib/orgRuleClamping');
+        const clamped = mergeBatchAndStudentRules(batchTemplate, {
+          windowStart: payload.windowStart,
+          windowEnd: payload.windowEnd,
+          maxTradesPerDay: payload.maxTradesPerDay ? Number(payload.maxTradesPerDay) : null,
+          maxDailyLoss: payload.maxDailyLoss ? Number(payload.maxDailyLoss) : null,
+          maxLossPerTrade: payload.maxLossPerTrade ? Number(payload.maxLossPerTrade) : null,
+          allowedInstruments: payload.allowedInstruments,
+          allowedMarkets: payload.allowedMarkets,
+          customRules: payload.customRules,
+        });
+        payload = {
+          ...payload,
+          windowStart: clamped.windowStart,
+          windowEnd: clamped.windowEnd,
+          maxTradesPerDay: clamped.maxTradesPerDay,
+          maxDailyLoss: clamped.maxDailyLoss !== null ? String(clamped.maxDailyLoss) : null,
+          maxLossPerTrade: clamped.maxLossPerTrade !== null ? String(clamped.maxLossPerTrade) : null,
+          allowedInstruments: clamped.allowedInstruments,
+          allowedMarkets: clamped.allowedMarkets,
+          customRules: clamped.customRules,
+        };
+      }
+    }
 
     const result = await prisma.tradingRule.upsert({
       where: { userId: req.userId! },

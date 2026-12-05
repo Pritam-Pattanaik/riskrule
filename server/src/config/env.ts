@@ -10,6 +10,7 @@
  */
 import path from 'path';
 import crypto from 'crypto';
+import { isIP } from 'node:net';
 import dotenv from 'dotenv';
 
 // Load .env files first so this module is correct regardless of import order.
@@ -37,6 +38,15 @@ export interface AppConfig {
   csrfSecret: string;
   jwtIssuer: string;
   jwtAudience: string;
+  brokerEncryptionKey: string;
+  trustedProxyAddresses: string[];
+  r2: {
+    accountId: string;
+    accessKeyId: string;
+    secretAccessKey: string;
+    bucketName: string;
+    publicBaseUrl: string;
+  };
   razorpay: {
     keyId: string;
     keySecret: string;
@@ -96,6 +106,20 @@ function resolveSecret(
   return value;
 }
 
+function resolveTrustedProxyAddresses(value = ''): string[] {
+  const addresses = value.split(',').map(address => address.trim()).filter(Boolean);
+  for (const address of addresses) {
+    const [ip, prefix, extra] = address.split('/');
+    const family = isIP(ip);
+    const maxPrefixLength = family === 4 ? 32 : 128;
+    if (!family || extra !== undefined ||
+      (prefix !== undefined && (!/^\d+$/.test(prefix) || Number(prefix) < 1 || Number(prefix) > maxPrefixLength))) {
+      throw new ConfigError('TRUSTED_PROXY_ADDRESSES must contain specific proxy IP addresses or CIDR ranges.');
+    }
+  }
+  return addresses;
+}
+
 /** Pure function (no side effects besides `warn`) so it can be unit tested with fake envs. */
 export function loadConfig(
   env: NodeJS.ProcessEnv,
@@ -110,12 +134,34 @@ export function loadConfig(
     throw new ConfigError('CSRF_SECRET must be different from JWT_SECRET (key separation).');
   }
 
+  const brokerEncryptionKey = env.BROKER_ENCRYPTION_KEY || '';
+  if (brokerEncryptionKey) {
+    const keyProblem = validateSecretStrength('BROKER_ENCRYPTION_KEY', brokerEncryptionKey);
+    if (keyProblem) {
+      throw new ConfigError(`${keyProblem} ${GENERATE_HINT}`);
+    }
+    if (brokerEncryptionKey === jwtSecret || brokerEncryptionKey === csrfSecret) {
+      throw new ConfigError('BROKER_ENCRYPTION_KEY must be different from JWT_SECRET and CSRF_SECRET.');
+    }
+  } else {
+    warn('[config] BROKER_ENCRYPTION_KEY is not set — broker credential encryption will fail closed until configured.');
+  }
+
   return {
     isProd,
     jwtSecret,
     csrfSecret,
     jwtIssuer: 'riskrule-api',
     jwtAudience: 'riskrule-web',
+    brokerEncryptionKey,
+    trustedProxyAddresses: resolveTrustedProxyAddresses(env.TRUSTED_PROXY_ADDRESSES),
+    r2: {
+      accountId: env.R2_ACCOUNT_ID || '',
+      accessKeyId: env.R2_ACCESS_KEY_ID || '',
+      secretAccessKey: env.R2_SECRET_ACCESS_KEY || '',
+      bucketName: env.R2_BUCKET_NAME || '',
+      publicBaseUrl: env.R2_PUBLIC_BASE_URL || '',
+    },
     // Razorpay values are optional at boot so a missing key cannot take the whole API down,
     // but every payment code path FAILS CLOSED when they are empty (see routes/payment.ts).
     razorpay: {

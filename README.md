@@ -139,3 +139,16 @@ MIT License — see [LICENSE](LICENSE) for details.
 <div align="center">
 <em>Built with inspiration from Linear, Vercel, and TradingView.</em>
 </div>
+
+## Backend architecture
+
+RiskRule uses Onion Architecture for the organization session access decision. Other backend workflows use the existing route and service structure.
+
+| Responsibility | Organization session example |
+| --- | --- |
+| Presentation | Express middleware verifies the token, calls the session use case, and translates the decision into an HTTP response. |
+| Application | `server/src/application/organizationSession.ts` defines the membership data it needs and accepts a reader function. |
+| Domain | `server/src/domain/organizationEntitlements.ts` evaluates trial expiry, subscription expiry, suspension, and billing recovery. |
+| Infrastructure | `server/src/db/organizationMembership.ts` uses Prisma to read the membership and its assigned batches. |
+
+The middleware wires the Prisma reader into the use case. Domain rules can run with plain objects and an explicit date. The application can run with an in-memory membership reader. Existing route modules still contain database queries. When extracting another business decision, keep its data contract next to the use case and implement database access in an outer adapter.

@@ -36,7 +36,7 @@ class VoiceAudioPlayer {
       if (ctx && ctx.state === 'suspended') {
         ctx.resume().catch(() => {});
       }
-    } catch {}
+    } catch { /* Audio context may be unavailable before a user gesture. */ }
   }
 
   private getAudioContext(): AudioContext | null {
@@ -220,7 +220,7 @@ class VoiceAudioPlayer {
     if (this.currentSource) {
       try {
         this.currentSource.stop();
-      } catch {}
+      } catch { /* The audio source may already have stopped. */ }
       this.currentSource = null;
     }
 
@@ -231,7 +231,7 @@ class VoiceAudioPlayer {
         this.currentAudio.onerror = null;
         this.currentAudio.pause();
         this.currentAudio.currentTime = 0;
-      } catch {}
+      } catch { /* Some browsers cannot reset an unloaded audio element. */ }
       this.currentAudio = null;
     }
 

@@ -35,5 +35,8 @@ jobs:
       - name: Security regression tests
         working-directory: server
         run: npm test
+      - name: Real Express route smoke tests
+        working-directory: server
+        run: npm run test:integration
       - name: Lint guard - no hardcoded secret fallbacks
         run: npx eslint server/src tests --quiet --rule '{"no-console":"off"}' || (echo "::error::ESLint errors (including the hardcoded-secret guard)"; exit 1)

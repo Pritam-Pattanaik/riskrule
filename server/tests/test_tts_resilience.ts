@@ -54,7 +54,7 @@ async function simulateOrchestrate(opts: {
   // Step 4: Attempt synthesis with retry on 429
   let attempt = 0;
   const MAX_ATTEMPTS = 2;
-  let retryDelays: number[] = [];
+  const retryDelays: number[] = [];
 
   while (attempt < MAX_ATTEMPTS) {
     attempt++;

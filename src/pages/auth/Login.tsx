@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Lock, Mail } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { AccountFormError, AccountSubmit, PasswordVisibility } from '../../components/auth/AccountFormControls';
 import AccountEntryLayout from '../../components/layout/AccountEntryLayout';
 import { Input } from '../../components/ui/Input';
+
+import { useAccountValidation } from '../../components/auth/useAccountValidation';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -13,6 +15,7 @@ function getFriendlyErrorMessage(error: string) {
   if (reason.includes('invalid login credentials') || reason.includes('invalid email or password') || reason.includes('user not found')) {
     return 'The email or password is incorrect. Check both and try again.';
   }
+  if (reason.includes('organization sign-in')) return 'This account belongs to an institute. Choose Institute sign in.';
   if (reason.includes('rate limit') || reason.includes('too many')) return 'Too many sign-in attempts. Wait a minute, then try again.';
   if (reason.includes('network') || reason.includes('failed to fetch')) return 'Could not reach RiskRule. Check your connection and try again.';
   return 'Could not sign you in. Try again in a moment.';
@@ -25,15 +28,18 @@ export default function Login() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
   const signIn = useAuthStore(state => state.signIn);
 
   const emailTrimmed = email.trim();
   const emailValid = EMAIL_PATTERN.test(emailTrimmed);
-  const ready = emailValid && password.length > 0;
+  const validation = useAccountValidation({
+    'login-email': !emailValid ? 'Enter a valid email address.' : undefined,
+    'login-password': !password ? 'Enter your password.' : undefined,
+  });
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (loading || !ready) return;
+    if (!validation.validate(event) || loading) return;
 
     setLoading(true);
     setError(null);
@@ -45,24 +51,29 @@ export default function Login() {
     }
 
     const userRole = useAuthStore.getState().profile?.role;
-    navigate(userRole === 'SUPER_ADMIN' ? '/app/admin' : '/app');
+    const from = location.state?.from;
+    if (typeof from?.pathname === 'string' && /^\/app(?:\/|$)/.test(from.pathname)) {
+      navigate({ pathname: from.pathname, search: from.search, hash: from.hash }, { replace: true });
+    } else {
+      navigate(userRole === 'SUPER_ADMIN' ? '/app/admin' : userRole === 'ADMIN' ? '/app/admin/organizations' : '/app', { replace: true });
+    }
   }
 
   return (
     <AccountEntryLayout mode="signin" title="Welcome back" description="Sign in to pick up your trade journal and session reviews.">
       {error && <AccountFormError message={error} />}
-      <form onSubmit={handleLogin} className="space-y-4" noValidate>
+      <form onBlur={validation.onBlur} onChange={() => setError(null)} onSubmit={handleLogin} className="space-y-4" noValidate>
         <Input
           id="login-email"
           type="email"
           label="Email address"
           required
-          autoComplete="email"
+          autoComplete="username" name="email"
           placeholder="you@example.com"
           value={email}
           onChange={event => setEmail(event.target.value)}
           leftIcon={Mail}
-          error={emailTrimmed && !emailValid ? 'Enter a valid email address.' : undefined}
+          error={validation.errorFor('login-email')}
         />
 
         <div>
@@ -74,7 +85,8 @@ export default function Login() {
             id="login-password"
             type={showPassword ? 'text' : 'password'}
             required
-            autoComplete="current-password"
+            name="password" autoComplete="current-password"
+            error={validation.errorFor('login-password')}
             placeholder="Enter your password"
             value={password}
             onChange={event => setPassword(event.target.value)}
@@ -84,7 +96,7 @@ export default function Login() {
           />
         </div>
 
-        <AccountSubmit label="Sign in" busyLabel="Signing in" disabled={!ready} loading={loading} />
+        <AccountSubmit label="Sign in" busyLabel="Signing in" loading={loading} />
       </form>
     </AccountEntryLayout>
   );

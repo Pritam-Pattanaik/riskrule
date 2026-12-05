@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import { z } from 'zod';
 import { prisma } from '../db';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { computeDailyDisciplineSummaries } from '../lib/discipline/disciplineSummary';
@@ -7,6 +8,17 @@ import { CoachMemoryWriter } from '../services/CoachMemoryWriter';
 import { ContextService } from '../lib/ai/ContextService';
 
 const router = Router();
+const tradeScope = (req: AuthRequest) => ({ userId: req.userId!, organizationId: req.orgId ?? null });
+
+async function canAssignStrategy(req: AuthRequest, value: unknown): Promise<boolean> {
+  if (value === undefined || value === null || value === '') return true;
+  const strategyId = z.string().uuid().safeParse(value);
+  if (!strategyId.success) return false;
+  return Boolean(await prisma.strategy.findFirst({
+    where: { id: strategyId.data, OR: [{ userId: req.userId! }, { isDefault: true, isActive: true }] },
+    select: { id: true },
+  }));
+}
 
 // GET /api/trades/summary/daily
 router.get('/summary/daily', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
@@ -14,7 +26,7 @@ router.get('/summary/daily', authenticate, async (req: AuthRequest, res: Respons
     const fromDate = req.query.from ? new Date(req.query.from as string) : undefined;
     const trades = await prisma.trade.findMany({
       where: {
-        userId: req.userId!,
+        ...tradeScope(req),
         ...(fromDate ? { date: { gte: fromDate } } : {}),
       },
       select: {
@@ -41,8 +53,8 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response): Promise<v
     const skip = req.query.skip ? Math.max(Number(req.query.skip), 0) : undefined;
 
     const result = await prisma.trade.findMany({
-      where: { userId: req.userId! },
-      orderBy: { date: 'desc' },
+      where: tradeScope(req),
+      orderBy: [{ date: 'desc' }, { id: 'desc' }],
       ...(limit ? { take: limit } : {}),
       ...(skip ? { skip } : {}),
     });
@@ -57,9 +69,14 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response): Promise<v
 router.post('/', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const body = req.body;
+    if (!await canAssignStrategy(req, body.strategyId)) {
+      res.status(400).json({ error: 'Strategy is unavailable' });
+      return;
+    }
     const trade = await prisma.trade.create({
       data: {
         userId: req.userId!,
+        organizationId: req.orgId || null,
         broker: body.broker || 'manual',
         brokerTradeId: body.brokerTradeId || null,
         date: new Date(body.date),
@@ -90,7 +107,7 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response): Promise<
         stopLoss: body.stopLoss?.toString() || null,
         mistakes: body.mistakes || [],
         checklist: body.checklist || null,
-        source: body.source || 'manual',
+        source: 'manual',
       },
     });
 
@@ -124,7 +141,7 @@ router.patch('/:id', authenticate, async (req: AuthRequest, res: Response): Prom
     if (body.charges !== undefined) updates.charges = body.charges?.toString();
     if (body.netPnl !== undefined) updates.netPnl = body.netPnl?.toString();
     if (body.status !== undefined) updates.status = body.status;
-    if (body.strategyId !== undefined) updates.strategyId = body.strategyId;
+    if (body.strategyId !== undefined) updates.strategyId = body.strategyId || null;
     if (body.setupDescription !== undefined) updates.setupDescription = body.setupDescription;
     if (body.mindset !== undefined) updates.mindset = body.mindset;
     if (body.decisionNotes !== undefined) updates.decisionNotes = body.decisionNotes;
@@ -142,16 +159,20 @@ router.patch('/:id', authenticate, async (req: AuthRequest, res: Response): Prom
     if (body.checklist !== undefined) updates.checklist = body.checklist;
 
     const existing = await prisma.trade.findFirst({
-      where: { id, userId: req.userId! },
+      where: { id, ...tradeScope(req) },
     });
 
     if (!existing) {
       res.status(404).json({ error: 'Trade not found' });
       return;
     }
+    if (!await canAssignStrategy(req, body.strategyId)) {
+      res.status(400).json({ error: 'Strategy is unavailable' });
+      return;
+    }
 
     const updated = await prisma.trade.update({
-      where: { id },
+      where: { id, ...tradeScope(req) },
       data: updates,
     });
 
@@ -191,12 +212,8 @@ router.patch('/:id', authenticate, async (req: AuthRequest, res: Response): Prom
 router.delete('/:id', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const id = req.params.id as string;
-    const existing = await prisma.trade.findFirst({
-      where: { id, userId: req.userId! },
-    });
-    
     await prisma.trade.deleteMany({
-      where: { id, userId: req.userId! },
+      where: { id, ...tradeScope(req) },
     });
 
     res.json({ success: true });

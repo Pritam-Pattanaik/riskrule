@@ -49,6 +49,7 @@ All variables must be defined in `server/.env` for local development, and in the
 | `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | For payments | — | Razorpay API credentials. Payments return 503 if missing. | `rzp_live_...` |
 | `RAZORPAY_WEBHOOK_SECRET` | For payments | — | Must match the secret in the Razorpay dashboard webhook. Webhooks are **rejected** if missing. | _from Razorpay dashboard_ |
 | `PORT` | No | `3000` | Express server port (local development) | `3000` |
+| `TRUSTED_PROXY_ADDRESSES` | For verified reverse proxies | — | Comma-separated IPs or CIDRs for ingress proxies whose forwarded addresses Express can trust. An empty value uses the direct peer address. | `192.0.2.10,2001:db8:1::/64` |
 | `ALLOWED_ORIGINS` | No | `http://localhost:5173` | Comma-separated CORS origins | `http://localhost:5173,https://riskrule.vercel.app` |
 | `ANTHROPIC_API_KEY` | No* | — | Anthropic Claude API key | `sk-ant-api03-...` |
 | `GEMINI_API_KEY` | No* | — | Google Gemini API key | `AIzaSy...` |
@@ -58,6 +59,8 @@ All variables must be defined in `server/.env` for local development, and in the
 | `NODE_ENV` | No | `development` | Environment mode | `production` |
 
 > **\*AI Keys Note:** At least one AI provider key is required to use the AI Coach and Trade Analysis features. Groq is the primary provider; Anthropic is used for News Engine.
+
+When deploying behind an ingress proxy, configure only the proxy addresses that actually reach the Express server. The ingress must overwrite or safely append the client address on forwarded requests. Express uses that trust boundary for the authentication rate limiter. If the proxy list is empty, users sharing an ingress address can share a rate-limit bucket.
 
 ---
 
@@ -208,6 +211,21 @@ For multi-instance scaling:
 ---
 
 ## 7. Database Management (Prisma)
+
+The core Prisma schema now has a versioned [baseline](../server/prisma/migrations/20261202000000_baseline/migration.sql) and an additive [academy migration](../server/prisma/migrations/20261203000000_academy/migration.sql). The baseline represents the committed core schema before the academy work.
+
+- For a fresh core database, run `npm --prefix server run db:migrate` with the intended database URL. Test the same commands on staging before deploying.
+- For an existing core database without migration history, back it up and compare it against the expected baseline on an isolated copy. Mark `20261202000000_baseline` as applied only after confirming the schema matches. If academy changes were already applied manually, verify that schema and migration state separately before resolving either migration. Investigate schema drift before deployment.
+- Use the pipeline schema and its own database URL for pipeline initialization and validation. The core migration directory applies to the core schema.
+- Verify fresh and existing databases separately. Record table and row counts, sample trades and plan entitlements, and an application rollback and database restore rehearsal.
+
+Remote core and pipeline database URLs use full certificate verification. Local disposable PostgreSQL can use its existing loopback setup. Configure a trusted CA through the database URL for environments that need one.
+
+Shared Flow ingestion uses the service-owned `DHAN_CLIENT_ID` and `DHAN_ACCESS_TOKEN`. Customer broker connections continue to supply individual trade sync, while the shared feed uses its deployment configuration. Configure `BROKER_ENCRYPTION_KEY` before enabling production broker writes. Academy resource uploads require the private R2 configuration listed in [the environment template](../server/.env.example).
+
+For browser uploads, allow `PUT` and the `Content-Type` and `If-None-Match` request headers in the private bucket's CORS rules. Keep allowed origins scoped to the frontend deployments that use the bucket. The upload signature binds both headers and uses `If-None-Match: *` to make an existing object read-only to the upload URL. [Cloudflare R2 CORS](https://developers.cloudflare.com/r2/buckets/cors/) · [Conditional writes](https://developers.cloudflare.com/r2/api/s3/conditional-operations/)
+
+Set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` to enable the Resend password recovery fallback. Use a sender address on a domain verified in the same Resend account. Verify delivery and the recovery link in the staging inbox before rollout. [Resend sender verification](https://www.resend.com/changelog/official-n8n-node-for-resend)
 
 ### Common Commands
 

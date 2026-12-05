@@ -6,7 +6,7 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  globalIgnores(['dist', 'server/prisma/generated/**']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [
@@ -39,6 +39,23 @@ export default defineConfig([
           ],
         },
       ],
+    },
+  },
+  {
+    files: ['server/src/{domain,application}/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [{
+          group: ['express', '@prisma/*', '**/db', '**/db/**', '**/services/**', '**/lib/**', '**/routes/**', '**/middleware/**', '**/config/**'],
+          message: 'Keep business rules and use cases independent of transport and infrastructure. Inject an application-owned interface.',
+        }],
+      }],
+    },
+  },
+  {
+    files: ['server/src/services/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: ['**/routes/**'] }],
     },
   },
   {

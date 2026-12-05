@@ -50,7 +50,7 @@ export default function TradeRow({ trade, onEdit, isSelected, onToggleSelect, on
       >
         <TableCell onClick={e => e.stopPropagation()} className="align-middle">
           <div className="flex items-center h-full">
-            <input 
+            <input aria-label={'Select trade ' + trade.symbol}
               type="checkbox" 
               checked={isSelected}
               onChange={onToggleSelect}
@@ -140,12 +140,11 @@ export default function TradeRow({ trade, onEdit, isSelected, onToggleSelect, on
 
         <TableCell className="text-right w-[40px]">
           <div className="flex items-center justify-end">
-            <motion.div
-              animate={{ rotate: isExpanded ? 90 : 0 }}
-              transition={{ type: "spring", stiffness: 300, damping: 20 }}
-            >
-              <ChevronRight className="h-4 w-4 text-tertiary group-hover:text-primary transition-colors" />
-            </motion.div>
+            <button type="button" aria-label={'Trade details for ' + trade.symbol} aria-expanded={isExpanded}
+              className="inline-grid size-8 shrink-0 place-items-center rounded-md text-tertiary hover:bg-surface"
+              onClick={event => { event.stopPropagation(); setIsExpanded(expanded => !expanded); }}>
+              <ChevronRight aria-hidden="true" className={cn('size-4 motion-safe:transition-transform', isExpanded && 'rotate-90')} />
+            </button>
           </div>
         </TableCell>
       </TableRow>

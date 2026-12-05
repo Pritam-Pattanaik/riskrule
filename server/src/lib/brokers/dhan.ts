@@ -222,9 +222,10 @@ export async function syncDhanTrades(
         }
 
         const data = await response.json();
-        const tradesList = Array.isArray(data) ? data : (data.data || []);
+        const tradesList = Array.isArray(data) ? data : data?.data;
 
-        if (!Array.isArray(tradesList) || tradesList.length === 0) {
+        if (!Array.isArray(tradesList)) throw new Error('Dhan returned an invalid historical trade page.');
+        if (tradesList.length === 0) {
           hasMore = false;
         } else {
           for (const item of tradesList) {

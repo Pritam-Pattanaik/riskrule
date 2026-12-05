@@ -33,7 +33,7 @@ export function AccountSubmit({ label, busyLabel, loading, disabled }: {
   label: string;
   busyLabel: string;
   loading: boolean;
-  disabled: boolean;
+  disabled?: boolean;
 }) {
   return (
     <button
