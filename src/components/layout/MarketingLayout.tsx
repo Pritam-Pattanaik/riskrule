@@ -38,6 +38,7 @@ const footerColumns = [
       { name: 'Institute sign in', to: '/org/login' },
       { name: 'Register an institute', to: '/org/signup' },
       { name: 'Position size calculator', to: '/#calculator' },
+      { name: 'Risk and reward calculator', to: '/#risk-reward-calculator' },
       { name: 'FAQ', to: '/faq' },
       { name: 'Changelog', to: '/changelog' },
     ],
