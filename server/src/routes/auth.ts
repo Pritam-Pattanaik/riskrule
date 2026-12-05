@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { prisma } from '../db';
 import { authenticate, authenticateAccountRecovery, AuthRequest } from '../middleware/auth';
 import { lockService } from '../services/lockService';
-import { sendPasswordResetEmail } from '../services/emailService';
+import { dispatchWelcomeEmailOnSignup, sendPasswordResetEmail } from '../services/emailService';
 import { logger } from '../lib/logger';
 import { cache } from '../lib/redis';
 import { isValidEmailFormat, isDisposableEmail } from '../lib/disposableEmail';
@@ -102,6 +102,12 @@ const handleSignup = async (req: Request, res: Response): Promise<void> => {
 
     const token = signAccessToken(newUser);
     res.cookie('token', token, COOKIE_OPTIONS);
+
+    await dispatchWelcomeEmailOnSignup({
+      to: newUser.email,
+      name: newUser.fullName,
+      isSyntheticEmail: false,
+    });
 
     res.status(201).json({
       token,
@@ -243,6 +249,16 @@ router.post('/org/signup', lockService.authRateLimit(), async (req: Request, res
 
     const token = signAccessToken({ id: owner.id, tokenVersion: owner.tokenVersion, orgId: organization.id });
     res.cookie('token', token, COOKIE_OPTIONS);
+
+    await dispatchWelcomeEmailOnSignup({
+      to: owner.email,
+      name: owner.fullName,
+      isSyntheticEmail: owner.isSyntheticEmail,
+      organization: {
+        name: organization.name,
+        orgCode: organization.orgCode,
+      },
+    });
 
     res.status(201).json({
       token,
