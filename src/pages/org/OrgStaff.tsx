@@ -1,18 +1,41 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { EyeOff, Plus, Trophy, UserCog } from 'lucide-react';
 import { orgApi } from '../../lib/orgApi';
 import { useAuthStore } from '../../stores/authStore';
+import { DashboardState } from '../../components/dashboard/DashboardParts';
+import { useInstituteBatches } from '../../hooks/useInstituteBatches';
 import BatchAssignmentControl from './BatchAssignmentControl';
 
 export default function OrgStaff() {
-  const { organization } = useAuthStore();
+  const organization = useAuthStore((state) => state.organization);
+  const userId = useAuthStore((state) => state.user?.id);
   const isOwner = organization?.role === 'ORG_OWNER';
+  const queryClient = useQueryClient();
+  const staffKey = ['institute-staff', organization?.id, userId, organization?.role];
+  const staffQuery = useQuery({
+    queryKey: staffKey,
+    queryFn: ({ signal }) => orgApi.getStaff(signal),
+  });
+  const batchesQuery = useInstituteBatches();
 
-  const [staff, setStaff] = useState<any[]>([]);
-  const [batches, setBatches] = useState<any[]>([]);
-  const [staffHidePnl, setStaffHidePnl] = useState(true);
-  const [leaderboardEnabled, setLeaderboardEnabled] = useState(false);
+  const staff = staffQuery.data?.staff ?? [];
+  const batches = batchesQuery.data?.batches ?? [];
+  const settings = staffQuery.data?.settings;
+  const [creating, setCreating] = useState(false);
+  const saveSettings = useMutation({
+    mutationFn: orgApi.updateSettings,
+    onSuccess: (_result, changes) => {
+      queryClient.setQueryData<Awaited<ReturnType<typeof orgApi.getStaff>>>(staffKey, (current) =>
+        current?.settings ? { ...current, settings: { ...current.settings, ...changes } } : current);
+      void queryClient.invalidateQueries({ queryKey: ['institute-overview', organization?.id] });
+      void queryClient.invalidateQueries({ queryKey: ['institute-analytics', organization?.id] });
+      void queryClient.invalidateQueries({ queryKey: ['institute-student-detail', organization?.id] });
+      toast.success('Institute settings saved.');
+    },
+    onError: (error) => toast.error(error.message || 'Could not save institute settings.'),
+  });
 
   const [role, setRole] = useState<'TEACHER' | 'STAFF' | 'ORG_ADMIN'>('TEACHER');
   const [fullName, setFullName] = useState('');
@@ -21,30 +44,19 @@ export default function OrgStaff() {
   const [batchId, setBatchId] = useState('');
   const [issuedPassword, setIssuedPassword] = useState<string | null>(null);
 
-  async function loadAll() {
-    try {
-      const [sRes, bRes, oRes] = await Promise.all([
-        orgApi.getStaff(),
-        orgApi.getBatches(),
-        orgApi.getOverview(),
-      ]);
-      setStaff(sRes.staff);
-      setBatches(bRes.batches);
-      if (oRes.organization) {
-        setStaffHidePnl(oRes.organization.staffHidePnl);
-        setLeaderboardEnabled(oRes.organization.leaderboardEnabled);
-      }
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to load staff directory');
-    }
+  async function refreshStaff() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['institute-staff', organization?.id] }),
+      queryClient.invalidateQueries({ queryKey: ['institute-batches', organization?.id] }),
+      queryClient.invalidateQueries({ queryKey: ['institute-overview', organization?.id] }),
+      queryClient.invalidateQueries({ queryKey: ['institute-billing-status', organization?.id] }),
+    ]);
   }
-
-  useEffect(() => {
-    loadAll();
-  }, []);
 
   async function handleCreateStaff(e: FormEvent) {
     e.preventDefault();
+    if (creating) return;
+    setCreating(true);
     try {
       const res = await orgApi.createStaff({
         role,
@@ -58,29 +70,11 @@ export default function OrgStaff() {
       setOrgLoginId('');
       setEmail('');
       toast.success(`${role} provisioned`);
-      await loadAll();
+      await refreshStaff();
     } catch (err: any) {
       toast.error(err.message || 'Failed to provision staff');
-    }
-  }
-
-  async function togglePrivacy(nextVal: boolean) {
-    try {
-      await orgApi.updateSettings({ staffHidePnl: nextVal });
-      setStaffHidePnl(nextVal);
-      toast.success(`Staff PnL privacy ${nextVal ? 'enabled' : 'disabled'}`);
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to update setting');
-    }
-  }
-
-  async function toggleLeaderboard(nextVal: boolean) {
-    try {
-      await orgApi.updateSettings({ leaderboardEnabled: nextVal });
-      setLeaderboardEnabled(nextVal);
-      toast.success(`Discipline leaderboard ${nextVal ? 'enabled' : 'disabled'}`);
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to update setting');
+    } finally {
+      setCreating(false);
     }
   }
 
@@ -93,7 +87,10 @@ export default function OrgStaff() {
         </p>
       </div>
 
-      {isOwner && (
+      {staffQuery.isPending && <DashboardState message="Loading staff directory…" pending />}
+      {staffQuery.isError && <DashboardState message="Could not refresh staff directory." retry={() => void staffQuery.refetch()} />}
+      {batchesQuery.isError && <DashboardState message="Could not refresh batch options." retry={() => void batchesQuery.refetch()} />}
+      {isOwner && settings && (
         <div className="grid sm:grid-cols-2 gap-4">
           <div className="rounded-xl border border-border bg-surface-0 p-4 flex items-center justify-between gap-4">
             <div className="flex items-start gap-3">
@@ -103,7 +100,8 @@ export default function OrgStaff() {
                 <p className="text-xs text-secondary">Hide rupee PnL from non-teaching STAFF while keeping discipline & sync visible.</p>
               </div>
             </div>
-            <input type="checkbox" checked={staffHidePnl} onChange={(e) => togglePrivacy(e.target.checked)} className="h-4 w-4" />
+            <input type="checkbox" aria-label="Staff P&L privacy" checked={settings.staffHidePnl} disabled={saveSettings.isPending}
+              onChange={(e) => saveSettings.mutate({ staffHidePnl: e.target.checked })} className="h-4 w-4" />
           </div>
 
           <div className="rounded-xl border border-border bg-surface-0 p-4 flex items-center justify-between gap-4">
@@ -114,7 +112,8 @@ export default function OrgStaff() {
                 <p className="text-xs text-secondary">Rank students strictly by Discipline Score instead of capital PnL.</p>
               </div>
             </div>
-            <input type="checkbox" checked={leaderboardEnabled} onChange={(e) => toggleLeaderboard(e.target.checked)} className="h-4 w-4" />
+            <input type="checkbox" aria-label="Discipline leaderboard" checked={settings.leaderboardEnabled} disabled={saveSettings.isPending}
+              onChange={(e) => saveSettings.mutate({ leaderboardEnabled: e.target.checked })} className="h-4 w-4" />
           </div>
         </div>
       )}
@@ -155,8 +154,8 @@ export default function OrgStaff() {
             ))}
           </select>
         </div>
-        <button type="submit" className="h-9 inline-flex items-center justify-center gap-1 rounded-lg bg-accent px-3 text-sm font-semibold text-white hover:opacity-90">
-          <Plus className="w-4 h-4" /> Add Staff
+        <button type="submit" disabled={creating} className="h-9 inline-flex items-center justify-center gap-1 rounded-lg bg-accent px-3 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60">
+          <Plus className="w-4 h-4" /> {creating ? 'Adding staff…' : 'Add staff'}
         </button>
       </form>
 
@@ -181,7 +180,7 @@ export default function OrgStaff() {
                 ))}
                 {m.role === 'TEACHER' && m.status === 'ACTIVE' && (
                   <BatchAssignmentControl memberId={m.memberId} memberName={m.fullName || m.orgLoginId}
-                    selected={m.assignedBatches} options={batches} onSaved={loadAll} />
+                    selected={m.assignedBatches} options={batches} onSaved={refreshStaff} />
                 )}
                 <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-accent/10 text-accent">{m.role}</span>
               </div>

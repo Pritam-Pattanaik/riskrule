@@ -1,16 +1,20 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Layers, Lock, Plus, Shield } from 'lucide-react';
 import { orgApi } from '../../lib/orgApi';
 import { useAuthStore } from '../../stores/authStore';
+import { useInstituteBatches } from '../../hooks/useInstituteBatches';
+import { DashboardState } from '../../components/dashboard/DashboardParts';
 
 export default function OrgBatches() {
   const { organization } = useAuthStore();
+  const queryClient = useQueryClient();
   const canCreate = organization?.role === 'ORG_OWNER' || organization?.role === 'ORG_ADMIN';
   const canEditRules = ['ORG_OWNER', 'ORG_ADMIN', 'TEACHER'].includes(organization?.role || '');
 
-  const [batches, setBatches] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const batchesQuery = useInstituteBatches();
+  const batches = batchesQuery.data?.batches ?? [];
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
 
@@ -22,21 +26,12 @@ export default function OrgBatches() {
   const [windowEnd, setWindowEnd] = useState('15:15');
   const [floorLocked, setFloorLocked] = useState(true);
 
-  async function loadBatches() {
-    try {
-      setLoading(true);
-      const res = await orgApi.getBatches();
-      setBatches(res.batches);
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to load batches');
-    } finally {
-      setLoading(false);
-    }
+  async function refreshBatches() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['institute-batches', organization?.id] }),
+      queryClient.invalidateQueries({ queryKey: ['institute-overview', organization?.id] }),
+    ]);
   }
-
-  useEffect(() => {
-    loadBatches();
-  }, []);
 
   async function handleCreateBatch(e: FormEvent) {
     e.preventDefault();
@@ -45,7 +40,7 @@ export default function OrgBatches() {
       setName('');
       setDescription('');
       toast.success('Batch created');
-      await loadBatches();
+      await refreshBatches();
     } catch (err: any) {
       toast.error(err.message || 'Failed to create batch');
     }
@@ -54,11 +49,11 @@ export default function OrgBatches() {
   function openRuleEditor(batch: any) {
     const tpl = batch.ruleTemplate;
     setEditingBatch(batch);
-    setMaxTradesPerDay(tpl?.maxTradesPerDay ? String(tpl.maxTradesPerDay) : '3');
-    setMaxDailyLoss(tpl?.maxDailyLoss ? String(tpl.maxDailyLoss) : '2000');
-    setMaxLossPerTrade(tpl?.maxLossPerTrade ? String(tpl.maxLossPerTrade) : '750');
-    setWindowStart(tpl?.windowStart || '09:15');
-    setWindowEnd(tpl?.windowEnd || '15:15');
+    setMaxTradesPerDay(tpl ? String(tpl.maxTradesPerDay ?? '') : '3');
+    setMaxDailyLoss(tpl ? String(tpl.maxDailyLoss ?? '') : '2000');
+    setMaxLossPerTrade(tpl ? String(tpl.maxLossPerTrade ?? '') : '750');
+    setWindowStart(tpl ? tpl.windowStart ?? '' : '09:15');
+    setWindowEnd(tpl ? tpl.windowEnd ?? '' : '15:15');
     setFloorLocked(tpl?.floorLocked ?? true);
   }
 
@@ -67,16 +62,16 @@ export default function OrgBatches() {
     if (!editingBatch) return;
     try {
       await orgApi.updateBatchRules(editingBatch.id, {
-        maxTradesPerDay: Number(maxTradesPerDay) || null,
-        maxDailyLoss: Number(maxDailyLoss) || null,
-        maxLossPerTrade: Number(maxLossPerTrade) || null,
+        maxTradesPerDay: maxTradesPerDay === '' ? null : Number(maxTradesPerDay),
+        maxDailyLoss: maxDailyLoss === '' ? null : Number(maxDailyLoss),
+        maxLossPerTrade: maxLossPerTrade === '' ? null : Number(maxLossPerTrade),
         windowStart: windowStart || null,
         windowEnd: windowEnd || null,
         floorLocked,
       });
       toast.success(`Updated risk template for ${editingBatch.name}`);
       setEditingBatch(null);
-      await loadBatches();
+      await refreshBatches();
     } catch (err: any) {
       toast.error(err.message || 'Failed to update rules');
     }
@@ -131,15 +126,15 @@ export default function OrgBatches() {
           <div className="grid gap-3 sm:grid-cols-5">
             <div>
               <label className="block text-xs text-secondary mb-1">Max Trades / Day</label>
-              <input type="number" min={1} value={maxTradesPerDay} onChange={(e) => setMaxTradesPerDay(e.target.value)} className="w-full h-9 rounded-lg border border-border bg-surface-1 px-3 text-sm text-primary" />
+              <input type="number" min={0} value={maxTradesPerDay} onChange={(e) => setMaxTradesPerDay(e.target.value)} className="w-full h-9 rounded-lg border border-border bg-surface-1 px-3 text-sm text-primary" />
             </div>
             <div>
               <label className="block text-xs text-secondary mb-1">Max Daily Loss (₹)</label>
-              <input type="number" min={1} value={maxDailyLoss} onChange={(e) => setMaxDailyLoss(e.target.value)} className="w-full h-9 rounded-lg border border-border bg-surface-1 px-3 text-sm text-primary" />
+              <input type="number" min={0} step="0.01" value={maxDailyLoss} onChange={(e) => setMaxDailyLoss(e.target.value)} className="w-full h-9 rounded-lg border border-border bg-surface-1 px-3 text-sm text-primary" />
             </div>
             <div>
               <label className="block text-xs text-secondary mb-1">Max Loss / Trade (₹)</label>
-              <input type="number" min={1} value={maxLossPerTrade} onChange={(e) => setMaxLossPerTrade(e.target.value)} className="w-full h-9 rounded-lg border border-border bg-surface-1 px-3 text-sm text-primary" />
+              <input type="number" min={0} step="0.01" value={maxLossPerTrade} onChange={(e) => setMaxLossPerTrade(e.target.value)} className="w-full h-9 rounded-lg border border-border bg-surface-1 px-3 text-sm text-primary" />
             </div>
             <div>
               <label className="block text-xs text-secondary mb-1">Window Start</label>
@@ -161,9 +156,10 @@ export default function OrgBatches() {
         </form>
       )}
 
-      {loading ? (
+      {batchesQuery.isError && <DashboardState message="Could not refresh batches." retry={() => void batchesQuery.refetch()} />}
+      {batchesQuery.isPending ? (
         <div className="text-sm text-secondary">Loading batches...</div>
-      ) : batches.length === 0 ? (
+      ) : !batchesQuery.data ? null : batches.length === 0 ? (
         <div className="rounded-xl border border-border bg-surface-0 p-8 text-center text-sm text-secondary">
           No batches created yet.
         </div>

@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { Search, Filter, ChevronLeft, ChevronRight, Eye, Trash2, Users, ShieldCheck, Shield, User, AlertTriangle, X } from 'lucide-react';
 
@@ -7,6 +8,7 @@ import { useAuthStore } from '../../stores/authStore';
 import { notify } from '../../lib/notify';
 import { SkeletonTable } from '../../components/admin/SkeletonLoader';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { DashboardHeading, DashboardRefresh, DashboardState } from '../../components/dashboard/DashboardParts';
 
 interface SystemUser {
   id: string;
@@ -46,9 +48,8 @@ const roleBadge = (role: string) => {
 
 export default function AdminUsers() {
   const navigate = useNavigate();
-  const { user: currentUser } = useAuthStore();
-  const [users, setUsers] = useState<SystemUser[]>([]);
-  const [total, setTotal] = useState(0);
+  const currentUser = useAuthStore((state) => state.user);
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [limit] = useState(10);
   const [search, setSearch] = useState('');
@@ -56,8 +57,6 @@ export default function AdminUsers() {
   const [roleFilter, setRoleFilter] = useState('ALL');
   const [sort, setSort] = useState('createdAt');
   const [order, setOrder] = useState<'asc' | 'desc'>('desc');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [deleteModal, setDeleteModal] = useState<SystemUser | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -70,9 +69,9 @@ export default function AdminUsers() {
     return () => clearTimeout(timer);
   }, [search]);
 
-  const fetchUsers = useCallback(async () => {
-    try {
-      setLoading(true);
+  const userList = useQuery({
+    queryKey: ['platform-users', currentUser?.id, page, limit, sort, order, debouncedSearch, roleFilter],
+    queryFn: ({ signal }) => {
       const params = new URLSearchParams({
         page: page.toString(),
         limit: limit.toString(),
@@ -82,39 +81,26 @@ export default function AdminUsers() {
       if (debouncedSearch) params.set('search', debouncedSearch);
       if (roleFilter !== 'ALL') params.set('role', roleFilter);
 
-      const data = await api.get<UsersResponse>(`/admin/users/list?${params}`);
-      setUsers(data.users || []);
-      setTotal(data.total || 0);
-      setError(null);
-    } catch (err: any) {
-      setError(err.message || 'Failed to fetch users');
-    } finally {
-      setLoading(false);
-    }
-  }, [page, limit, debouncedSearch, roleFilter, sort, order]);
-
-  useEffect(() => {
-    fetchUsers();
-  }, [fetchUsers]);
-
-  const handleRoleChange = async (userId: string, newRole: string) => {
-    try {
-      await api.patch(`/admin/users/${userId}/role`, { role: newRole });
-      setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role: newRole as SystemUser['role'] } : u)));
-    } catch (err: any) {
-      notify.error(err.message || 'Failed to update role');
-    }
-  };
+      return api.get<UsersResponse>(`/admin/users/list?${params}`, signal);
+    },
+  });
+  const roleChange = useMutation({
+    mutationFn: ({ id, role }: { id: string; role: string }) => api.patch(`/admin/users/${id}/role`, { role }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['platform-users', currentUser?.id] }),
+    onError: (err) => notify.error(err.message || 'Failed to update role'),
+  });
+  const users = userList.data?.users ?? [];
+  const total = userList.data?.total ?? 0;
+  const loading = userList.isPending;
 
   const handleDelete = async () => {
-    if (!deleteModal) return;
-    if (!window.confirm(`Are you sure you want to delete ${deleteModal.email}? This action is irreversible.`)) return;
+    if (!deleteModal || deleting) return;
     
     try {
       setDeleting(true);
       await api.delete(`/admin/users/${deleteModal.id}`);
-      setUsers((prev) => prev.filter((u) => u.id !== deleteModal.id));
-      setTotal((prev) => prev - 1);
+      if (users.length === 1 && page > 1) setPage(page - 1);
+      void queryClient.invalidateQueries({ queryKey: ['platform-users', currentUser?.id] });
       setDeleteModal(null);
       notify.success('User deleted successfully.');
     } catch (err: any) {
@@ -128,27 +114,21 @@ export default function AdminUsers() {
   const isSuperAdmin = currentUser?.role === 'SUPER_ADMIN';
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-primary flex items-center gap-3">
-          <Users className="w-7 h-7 text-accent" />
-          User Management
-        </h1>
-        <p className="text-secondary text-sm mt-1">Manage all platform users, roles, and access</p>
-      </div>
+    <div className="mx-auto max-w-7xl space-y-6">
+      <DashboardHeading title="Platform users" description="Find accounts and manage platform access."
+        actions={<DashboardRefresh busy={userList.isFetching} refresh={() => void userList.refetch()} />} />
 
-      {error && (
-        <div className="bg-danger/10 border border-danger/50 text-danger p-4 rounded-lg">{error}</div>
-      )}
+      {userList.isError && <DashboardState message="Could not refresh users." retry={() => void userList.refetch()} />}
 
       {/* Filters */}
       <div className="bg-surface rounded-xl border border-border p-4">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[240px]">
+          <div className="relative min-w-0 flex-1 basis-48">
             <Search className="w-4 h-4 text-secondary absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
+              aria-label="Search users"
+              maxLength={150}
               placeholder="Search users by name or email..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -159,6 +139,7 @@ export default function AdminUsers() {
             <Filter className="w-4 h-4 text-secondary" />
             <select
               value={roleFilter}
+              aria-label="Filter users by role"
               onChange={(e) => { setRoleFilter(e.target.value); setPage(1); }}
               className="bg-canvas border border-border text-primary rounded-lg px-3 py-2 text-sm outline-none focus:border-accent"
             >
@@ -246,18 +227,19 @@ export default function AdminUsers() {
                           </button>
                           <select
                             value={u.role}
-                            onChange={(e) => handleRoleChange(u.id, e.target.value)}
-                            disabled={u.id === currentUser?.id}
+                            onChange={(e) => roleChange.mutate({ id: u.id, role: e.target.value })}
+                            aria-label={'Role for ' + (u.fullName || u.email)}
+                            disabled={u.id === currentUser?.id || u.role === 'SUPER_ADMIN' || roleChange.isPending}
                             className="bg-canvas border border-border text-primary rounded-lg px-2 py-1 text-xs outline-none focus:border-accent disabled:opacity-50"
                           >
                             <option value="USER">User</option>
                             <option value="SUB_ADMIN">Sub Admin</option>
                             <option value="ADMIN">Admin</option>
-                            <option value="SUPER_ADMIN">Super Admin</option>
+                            {u.role === 'SUPER_ADMIN' && <option value="SUPER_ADMIN">Super Admin</option>}
                           </select>
                           <button
                             onClick={() => setDeleteModal(u)}
-                            disabled={u.id === currentUser?.id}
+                            disabled={u.id === currentUser?.id || u.role === 'SUPER_ADMIN'}
                             className="p-1.5 rounded-lg hover:bg-danger/10 text-secondary hover:text-danger transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                             title="Delete User"
                           >
@@ -270,7 +252,7 @@ export default function AdminUsers() {
                 ))}
               </tbody>
             </table>
-            {users.length === 0 && (
+            {userList.data && users.length === 0 && (
               <div className="p-8">
                 <EmptyState 
                   icon={Users} 

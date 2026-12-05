@@ -1,46 +1,42 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { CreditCard, PlusCircle, ScrollText } from 'lucide-react';
 import { orgApi } from '../../lib/orgApi';
 import { useAuthStore } from '../../stores/authStore';
 import { loadRazorpayScript } from '../../hooks/useRazorpayCheckout';
+import { DashboardHeading, DashboardRefresh, DashboardState, dashboardPanel } from '../../components/dashboard/DashboardParts';
 
 export default function OrgBilling() {
-  const { organization } = useAuthStore();
+  const organization = useAuthStore((state) => state.organization);
+  const userId = useAuthStore((state) => state.user?.id);
   const isOwner = organization?.role === 'ORG_OWNER';
-  const [statusData, setStatusData] = useState<any>(null);
+  const queryClient = useQueryClient();
+  const scope = [organization?.id, userId, organization?.role];
+  const billing = useQuery({
+    queryKey: ['institute-billing-status', ...scope],
+    queryFn: ({ signal }) => orgApi.getOrgBillingStatus(signal),
+  });
+  const catalog = useQuery({
+    queryKey: ['institute-plan-catalog'],
+    queryFn: ({ signal }) => orgApi.getOrgPlans(signal),
+    enabled: isOwner,
+  });
+  const statusData = billing.data;
   const isExpired = (statusData?.organization?.status ?? organization?.status) === 'EXPIRED';
-  const [plans, setPlans] = useState<Record<string, any>>({});
-  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const audit = useQuery({
+    queryKey: ['institute-audit', ...scope],
+    queryFn: ({ signal }) => orgApi.getAuditLogs(signal),
+    enabled: Boolean(statusData?.organization) && !isExpired,
+  });
+  const plans = catalog.data?.plans ?? {};
+  const auditLogs = audit.data?.logs ?? [];
   const [selectedPlan, setSelectedPlan] = useState('ORG_STARTER');
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
   const [seatCount, setSeatCount] = useState(15);
   const [topUpSeats, setTopUpSeats] = useState(5);
   const [checkoutPending, setCheckoutPending] = useState(false);
   const checkoutInProgress = useRef(false);
-
-  const loadBilling = useCallback(async () => {
-    try {
-      const [sRes, pRes] = await Promise.all([
-        orgApi.getOrgBillingStatus(),
-        orgApi.getOrgPlans(),
-      ]);
-      setStatusData(sRes);
-      setPlans(pRes.plans || {});
-      if (sRes.organization?.status !== 'EXPIRED') {
-        const audit = await orgApi.getAuditLogs().catch(() => null);
-        setAuditLogs(audit?.logs ?? []);
-      } else {
-        setAuditLogs([]);
-      }
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to load billing details');
-    }
-  }, []);
-
-  useEffect(() => {
-    loadBilling();
-  }, [loadBilling]);
 
   function releaseCheckout() {
     checkoutInProgress.current = false;
@@ -68,7 +64,11 @@ export default function OrgBilling() {
             if (result.requiresReview) toast.info('Payment received. Seat changes are pending review.');
             else toast.success(result.activated ? 'Payment confirmed and billing updated' : 'Payment already confirmed');
             await useAuthStore.getState().initialize();
-            await loadBilling();
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: ['institute-billing-status', organization?.id] }),
+              queryClient.invalidateQueries({ queryKey: ['institute-audit', organization?.id] }),
+              queryClient.invalidateQueries({ queryKey: ['institute-overview', organization?.id] }),
+            ]);
           } catch (err: any) {
             toast.error(err.message || 'Verification failed');
           } finally {
@@ -85,16 +85,24 @@ export default function OrgBilling() {
 
   const org = statusData?.organization;
   const seats = statusData?.seats;
-  const hasPaymentUnderReview = statusData?.payments?.some((payment: { reviewReason?: string | null }) => payment.reviewReason);
+  const hasPaymentUnderReview = statusData?.payments.some((payment) => payment.reviewReason);
+  const tier = plans[selectedPlan];
+  const minSeats = Math.max(tier?.minSeats ?? 0, seats?.activeStudents ?? 0);
+  const validSeatCount = tier && Number.isInteger(seatCount) && seatCount >= minSeats && seatCount <= tier.maxSeats;
+  const topUpPlan = statusData?.subscription?.planType === org?.planType && org?.planType ? plans[org.planType] : undefined;
+  const maxTopUp = topUpPlan && seats ? topUpPlan.maxSeats - seats.studentSeatLimit : 0;
 
   return (
-    <div className="space-y-6 p-4 sm:p-6">
-      <div>
-        <h1 className="text-2xl font-display font-bold text-primary">Seat Billing & Audit Trail</h1>
-        <p className="text-sm text-secondary">
-          Pay strictly per active student seat. Teachers and staff seats scale automatically with your tier.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <DashboardHeading title="Billing and audit" description="Review your subscription, purchased seats, and account activity."
+        actions={<DashboardRefresh busy={billing.isFetching || catalog.isFetching || audit.isFetching} refresh={() => {
+          void billing.refetch();
+          if (isOwner) void catalog.refetch();
+          if (statusData?.organization && !isExpired) void audit.refetch();
+        }} />} />
+      {billing.isPending && <DashboardState message="Loading billing status…" pending />}
+      {billing.isError && <DashboardState message="Could not refresh billing status." retry={() => void billing.refetch()} />}
+      {isOwner && catalog.isError && <DashboardState message="Could not load available plans." retry={() => void catalog.refetch()} />}
 
       {org && (
         <div className="grid gap-4 sm:grid-cols-3">
@@ -119,7 +127,7 @@ export default function OrgBilling() {
         </div>
       )}
 
-      {isOwner && (
+      {isOwner && statusData?.organization && catalog.data && (
         <div className="grid gap-6 lg:grid-cols-2">
           <div className="rounded-xl border border-border bg-surface-0 p-5 space-y-4">
             <h2 className="text-base font-semibold text-primary flex items-center gap-2">
@@ -127,40 +135,47 @@ export default function OrgBilling() {
             </h2>
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
-                <label className="block text-xs text-secondary mb-1">Tier</label>
-                <select value={selectedPlan} onChange={(e) => setSelectedPlan(e.target.value)} className="w-full h-9 rounded-lg border border-border bg-surface-1 px-2.5 text-sm text-primary">
+                <label htmlFor="billing-tier" className="block text-xs text-secondary mb-1">Tier</label>
+                <select id="billing-tier" value={selectedPlan} onChange={(e) => {
+                  setSelectedPlan(e.target.value);
+                  const nextTier = plans[e.target.value];
+                  if (nextTier) setSeatCount(Math.min(nextTier.maxSeats, Math.max(nextTier.minSeats, seats?.activeStudents ?? 0, seatCount)));
+                }} className="w-full h-9 rounded-lg border border-border bg-surface-1 px-2.5 text-sm text-primary">
                   {Object.keys(plans).map((k) => (
-                    <option key={k} value={k}>{k}</option>
+                    <option key={k} value={k}>{k.replace('ORG_', '')}</option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="block text-xs text-secondary mb-1">Cycle</label>
-                <select value={billingCycle} onChange={(e) => setBillingCycle(e.target.value as any)} className="w-full h-9 rounded-lg border border-border bg-surface-1 px-2.5 text-sm text-primary">
+                <label htmlFor="billing-cycle" className="block text-xs text-secondary mb-1">Cycle</label>
+                <select id="billing-cycle" value={billingCycle} onChange={(e) => setBillingCycle(e.target.value === 'annual' ? 'annual' : 'monthly')} className="w-full h-9 rounded-lg border border-border bg-surface-1 px-2.5 text-sm text-primary">
                   <option value="monthly">Monthly</option>
-                  <option value="annual">Annual (20% off)</option>
+                  <option value="annual">Annual</option>
                 </select>
               </div>
               <div>
-                <label className="block text-xs text-secondary mb-1">Student Seats</label>
-                <input type="number" min={5} value={seatCount} onChange={(e) => setSeatCount(Number(e.target.value))} className="w-full h-9 rounded-lg border border-border bg-surface-1 px-3 text-sm text-primary" />
+                <label htmlFor="billing-seats" className="block text-xs text-secondary mb-1">Student seats</label>
+                <input id="billing-seats" type="number" min={minSeats} max={tier?.maxSeats} value={seatCount} onChange={(e) => setSeatCount(Number(e.target.value))} className="w-full h-9 rounded-lg border border-border bg-surface-1 px-3 text-sm text-primary" />
               </div>
             </div>
-            <button type="button" disabled={checkoutPending || !plans[selectedPlan]} onClick={() => void startCheckout(() => orgApi.createOrgOrder({ planType: selectedPlan, billingCycle, seatCount }))} className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50">
+            {tier && <p className="text-sm text-secondary">{validSeatCount ? new Intl.NumberFormat('en-IN', { style: 'currency', currency: catalog.data.currency }).format(
+              seatCount * (billingCycle === 'annual' ? tier.annualPricePerSeatPaise * 12 : tier.monthlyPricePerSeatPaise) / 100,
+            ) + ' billed ' + (billingCycle === 'annual' ? 'annually' : 'monthly') : 'Choose between ' + minSeats + ' and ' + tier.maxSeats + ' seats for this plan.'}</p>}
+            <button type="button" disabled={checkoutPending || !validSeatCount} onClick={() => void startCheckout(() => orgApi.createOrgOrder({ planType: selectedPlan, billingCycle, seatCount }))} className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50">
               Checkout with Razorpay
             </button>
           </div>
 
-          {!isExpired && statusData?.subscription && <div className="rounded-xl border border-border bg-surface-0 p-5 space-y-4">
+          {!isExpired && maxTopUp > 0 && <div className="rounded-xl border border-border bg-surface-0 p-5 space-y-4">
             <h2 className="text-base font-semibold text-primary flex items-center gap-2">
               <PlusCircle className="w-4 h-4 text-success" /> Prorated Mid-Cycle Seat Top-Up
             </h2>
             <div className="flex items-end gap-3">
               <div className="flex-1">
-                <label className="block text-xs text-secondary mb-1">Additional Student Seats</label>
-                <input type="number" min={1} value={topUpSeats} onChange={(e) => setTopUpSeats(Number(e.target.value))} className="w-full h-9 rounded-lg border border-border bg-surface-1 px-3 text-sm text-primary" />
+                <label htmlFor="top-up-seats" className="block text-xs text-secondary mb-1">Additional student seats</label>
+                <input id="top-up-seats" type="number" min={1} max={maxTopUp} value={topUpSeats} onChange={(e) => setTopUpSeats(Number(e.target.value))} className="w-full h-9 rounded-lg border border-border bg-surface-1 px-3 text-sm text-primary" />
               </div>
-              <button type="button" disabled={checkoutPending} onClick={() => void startCheckout(() => orgApi.addOrgSeats(topUpSeats))} className="h-9 rounded-lg border border-border px-4 text-xs font-semibold text-primary hover:bg-surface-1 disabled:opacity-50">
+              <button type="button" disabled={checkoutPending || !Number.isInteger(topUpSeats) || topUpSeats < 1 || topUpSeats > maxTopUp} onClick={() => void startCheckout(() => orgApi.addOrgSeats(topUpSeats))} className="h-9 rounded-lg border border-border px-4 text-xs font-semibold text-primary hover:bg-surface-1 disabled:opacity-50">
                 Add Seats Now
               </button>
             </div>
@@ -174,26 +189,42 @@ export default function OrgBilling() {
         </p>
       )}
 
+      {statusData?.organization && <section aria-labelledby="institute-payments-heading" className={dashboardPanel + ' p-4'}>
+        <h2 id="institute-payments-heading" className="mb-3 text-lg font-semibold">Recent payments</h2>
+        {statusData.payments.length === 0 ? <p className="text-sm text-secondary">No payments recorded.</p> : (
+          <ul className="max-h-96 divide-y divide-border overflow-y-auto">
+            {statusData.payments.map((payment) => (
+              <li key={payment.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                <time dateTime={payment.createdAt} className="text-secondary">{new Date(payment.createdAt).toLocaleDateString('en-IN')}</time>
+                <span className="font-medium tabular-nums">{payment.currency} {payment.amount.toLocaleString('en-IN')}</span>
+                <span className="capitalize text-secondary">{payment.reviewReason ? 'Pending review' : payment.status.replaceAll('_', ' ')}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>}
+
       {/* Org Audit Trail */}
-      {!isExpired && <div className="rounded-xl border border-border bg-surface-0 overflow-hidden">
+      {statusData?.organization && !isExpired && <div className="rounded-xl border border-border bg-surface-0 overflow-hidden">
         <div className="border-b border-border px-4 py-3 flex items-center gap-2">
           <ScrollText className="w-4 h-4 text-accent" />
           <h2 className="text-sm font-semibold text-primary">Organization Audit Log</h2>
         </div>
         <div className="divide-y divide-border max-h-80 overflow-y-auto">
-          {auditLogs.length === 0 ? (
+          {audit.isPending && <DashboardState message="Loading audit history…" pending />}
+          {audit.isError && <DashboardState message="Could not refresh audit history." retry={() => void audit.refetch()} />}
+          {audit.data && (auditLogs.length === 0 ? (
             <div className="p-6 text-sm text-secondary text-center">No audit events recorded yet.</div>
           ) : (
             auditLogs.map((log) => (
               <div key={log.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
                 <div>
                   <span className="font-mono font-semibold text-primary">{log.action}</span>
-                  <span className="text-tertiary ml-2">{log.details}</span>
                 </div>
                 <span className="text-tertiary">{new Date(log.timestamp).toLocaleString()}</span>
               </div>
             ))
-          )}
+          ))}
         </div>
       </div>}
     </div>

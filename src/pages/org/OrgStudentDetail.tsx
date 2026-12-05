@@ -1,39 +1,28 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { ArrowLeft, CheckCircle2, Lock, MessageSquarePlus, ShieldCheck, XCircle } from 'lucide-react';
 import { orgApi } from '../../lib/orgApi';
 import { useAuthStore } from '../../stores/authStore';
+import { DashboardState } from '../../components/dashboard/DashboardParts';
 
 export default function OrgStudentDetail() {
-  const { studentId } = useParams<{ studentId: string }>();
-  const { organization } = useAuthStore();
+  const { studentId = '' } = useParams<{ studentId: string }>();
+  const organization = useAuthStore((state) => state.organization);
+  const userId = useAuthStore((state) => state.user?.id);
   const canReview = ['ORG_OWNER', 'ORG_ADMIN', 'TEACHER'].includes(organization?.role || '');
 
-  const [detail, setDetail] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const detailQuery = useQuery({
+    queryKey: ['institute-student-detail', organization?.id, userId, organization?.role, studentId],
+    queryFn: ({ signal }) => orgApi.getStudentDetail(studentId, signal),
+  });
+  const detail = detailQuery.data;
   const [activeTradeId, setActiveTradeId] = useState<string | null>(null);
   const [grade, setGrade] = useState<'A' | 'B' | 'C' | 'D' | 'F'>('B');
   const [feedback, setFeedback] = useState('');
   const [mistakesInput, setMistakesInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
-
-  async function loadDetail() {
-    if (!studentId) return;
-    try {
-      setLoading(true);
-      const res = await orgApi.getStudentDetail(studentId);
-      setDetail(res);
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to load student details');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    loadDetail();
-  }, [studentId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handleReviewSubmit(e: FormEvent) {
     e.preventDefault();
@@ -53,7 +42,7 @@ export default function OrgStudentDetail() {
       setActiveTradeId(null);
       setFeedback('');
       setMistakesInput('');
-      await loadDetail();
+      await detailQuery.refetch();
     } catch (err: any) {
       toast.error(err.message || 'Failed to save review');
     } finally {
@@ -61,8 +50,11 @@ export default function OrgStudentDetail() {
     }
   }
 
-  if (loading) return <div className="p-6 text-sm text-secondary">Loading student coaching profile...</div>;
-  if (!detail) return <div className="p-6 text-sm text-danger">Student record unavailable.</div>;
+  if (detailQuery.isPending) return <DashboardState message="Loading student profile…" pending />;
+  if (!detail) return <div className="space-y-3">
+    <Link to="/app/org/students" className="text-sm font-medium text-accent">Back to students</Link>
+    <DashboardState message={detailQuery.error?.message ?? 'Student record unavailable.'} retry={() => void detailQuery.refetch()} />
+  </div>;
 
   const { student, todayCompliance, effectiveRules, trades, coachMemories } = detail;
 
@@ -81,7 +73,7 @@ export default function OrgStudentDetail() {
     <div className="space-y-6 p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <Link to="/app/org/students" className="p-2 rounded-lg border border-border hover:bg-surface-1 text-secondary">
+          <Link to="/app/org/students" aria-label="Back to students" className="p-2 rounded-lg border border-border hover:bg-surface-1 text-secondary">
             <ArrowLeft className="w-4 h-4" />
           </Link>
           <div>

@@ -760,23 +760,16 @@ router.get('/org/status', authenticateAccountRecovery, requireOrgRoles(['ORG_OWN
           status: 'ACTIVE',
         },
       }),
-      prisma.orgPayment.findMany({
-        where: { organizationId: req.orgId! },
-        orderBy: { createdAt: 'desc' },
-        take: 20,
-        select: {
-          id: true,
-          amount: true,
-          currency: true,
-          planType: true,
-          billingCycle: true,
-          seatCount: true,
-          paymentKind: true,
-          status: true,
-          reviewReason: true,
-          createdAt: true,
-        },
-      }),
+      // Read optional review metadata on both sides of the seat top-up migration.
+      prisma.$queryRaw<Array<{
+        id: string; amount: number; currency: string; planType: string; billingCycle: string;
+        seatCount: number; paymentKind: string; status: string; reviewReason: string | null; createdAt: Date;
+      }>>`
+        SELECT id, amount, currency, plan_type AS "planType", billing_cycle AS "billingCycle",
+          seat_count AS "seatCount", payment_kind AS "paymentKind", status, created_at AS "createdAt",
+          to_jsonb(p)->>'review_reason' AS "reviewReason"
+        FROM org_payments p WHERE organization_id = ${req.orgId!}::uuid
+        ORDER BY created_at DESC, id DESC LIMIT 20`,
     ]);
 
     res.json({

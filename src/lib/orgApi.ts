@@ -1,12 +1,14 @@
 import { api } from './api';
 
+export type AdminOrganizationStatus = 'ACTIVE' | 'TRIAL' | 'SUSPENDED';
+
 interface AdminOrganization {
   id: string;
   name: string;
   orgCode: string;
   owner: { fullName: string | null; email: string | null } | null;
   planType: string;
-  status: string;
+  status: AdminOrganizationStatus;
   activeStudents: number;
   seatLimit: number;
   activeStaff: number;
@@ -14,6 +16,27 @@ interface AdminOrganization {
   storageUsedBytes: string;
   storageLimitBytes: string;
   totalRevenueInr: number;
+}
+
+export interface AdminOrganizationControls {
+  status?: AdminOrganizationStatus;
+  seatLimit?: number;
+  staffLimit?: number;
+  storageLimitBytes?: string;
+  aiCreditsLimit?: number;
+}
+
+export interface AdminOrganizationDetail {
+  organization: {
+    id: string; name: string; orgCode: string; status: AdminOrganizationStatus; planType: string;
+    owner: { fullName: string | null; email: string } | null;
+    seatLimit: number; staffLimit: number; storageUsedBytes: string; storageLimitBytes: string;
+    aiCreditsUsed: number; aiCreditsLimit: number; updatedAt: string;
+    members: Array<{ id: string; fullName: string | null; orgLoginId: string; role: string; status: string }>;
+  };
+  batches: Array<{ id: string; name: string; isActive: boolean; _count: { students: number; teachers: number } }>;
+  payments: Array<{ id: string; amount: number; currency: string; paymentKind: string; status: string; createdAt: string }>;
+  subscriptions: Array<{ id: string; planType: string; status: string; currentPeriodEnd: string | null }>;
 }
 
 export interface MentorReview {
@@ -100,6 +123,28 @@ export interface OrgStudentSummary {
   tradesTodayCount: number;
 }
 
+export interface OrgAnalyticsResponse {
+  topMistakes: Array<{ mistake: string; count: number }>;
+  leaderboardEnabled: boolean;
+  leaderboard: Array<{ orgLoginId: string; fullName: string | null; avgDisciplineScore: number; tradesCount: number }>;
+}
+
+interface OrgBillingStatus {
+  organization: {
+    status: string; planType: string; aiCreditsUsed: number; aiCreditsLimit: number;
+  } | null;
+  seats: { activeStudents: number; studentSeatLimit: number; activeStaff: number; staffSeatLimit: number };
+  subscription: { planType: string; seatCount: number; currentPeriodEnd: string | null } | null;
+  payments: Array<{ id: string; amount: number; currency: string; status: string; reviewReason: string | null; createdAt: string }>;
+}
+
+interface OrgPlanTier {
+  minSeats: number;
+  maxSeats: number;
+  monthlyPricePerSeatPaise: number;
+  annualPricePerSeatPaise: number;
+}
+
 export interface ProvisionedCredential {
   userId: string;
   memberId: string;
@@ -124,8 +169,8 @@ export interface OrgVaultAsset {
 export const orgApi = {
   getOverview: (signal?: AbortSignal) => api.get<OrgOverviewResponse>('/org/overview', signal),
 
-  getStudents: (batchId?: string) =>
-    api.get<{ students: OrgStudentSummary[] }>(`/org/students${batchId ? `?batchId=${encodeURIComponent(batchId)}` : ''}`),
+  getStudents: (batchId?: string, signal?: AbortSignal) =>
+    api.get<{ students: OrgStudentSummary[] }>(`/org/students${batchId ? `?batchId=${encodeURIComponent(batchId)}` : ''}`, signal),
 
   createStudent: (payload: {
     fullName: string;
@@ -152,7 +197,10 @@ export const orgApi = {
       newPassword ? { newPassword } : {},
     ),
 
-  getStaff: () => api.get<{ staff: any[] }>('/org/staff'),
+  getStaff: (signal?: AbortSignal) => api.get<{
+    staff: any[];
+    settings: { staffHidePnl: boolean; leaderboardEnabled: boolean } | null;
+  }>('/org/staff', signal),
 
   createStaff: (payload: {
     role: 'ORG_ADMIN' | 'TEACHER' | 'STAFF';
@@ -163,7 +211,7 @@ export const orgApi = {
     batchIds?: string[];
   }) => api.post<{ credential: ProvisionedCredential }>('/org/staff', payload),
 
-  getBatches: () => api.get<{ batches: any[] }>('/org/batches'),
+  getBatches: (signal?: AbortSignal) => api.get<{ batches: any[] }>('/org/batches', signal),
 
   createBatch: (payload: { name: string; description?: string }) =>
     api.post<{ batch: any }>('/org/batches', payload),
@@ -177,12 +225,14 @@ export const orgApi = {
   replaceMemberBatches: (memberId: string, batchIds: string[]) =>
     api.put<{ batchIds: string[] }>(`/org/members/${encodeURIComponent(memberId)}/batches`, { batchIds }),
 
-  getAnalytics: () => api.get<any>('/org/analytics'),
+  getAnalytics: (signal?: AbortSignal) => api.get<OrgAnalyticsResponse>('/org/analytics', signal),
 
   updateSettings: (payload: { name?: string; staffHidePnl?: boolean; leaderboardEnabled?: boolean }) =>
     api.patch<{ organization: any }>('/org/settings', payload),
 
-  getAuditLogs: () => api.get<{ logs: any[] }>('/org/audit-logs'),
+  getAuditLogs: (signal?: AbortSignal) => api.get<{
+    logs: Array<{ id: string; action: string; details: string | null; timestamp: string }>;
+  }>('/org/audit-logs', signal),
 
   createMentorReview: (payload: {
     tradeId: string;
@@ -242,8 +292,8 @@ export const orgApi = {
   },
 
   // Billing
-  getOrgPlans: () => api.get<{ plans: Record<string, any>; currency: string }>('/payment/org/plans'),
-  getOrgBillingStatus: () => api.get<any>('/payment/org/status'),
+  getOrgPlans: (signal?: AbortSignal) => api.get<{ plans: Record<string, OrgPlanTier>; currency: string }>('/payment/org/plans', signal),
+  getOrgBillingStatus: (signal?: AbortSignal) => api.get<OrgBillingStatus>('/payment/org/status', signal),
   createOrgOrder: (payload: { planType: string; billingCycle: 'monthly' | 'annual'; seatCount: number }) =>
     api.post<any>('/payment/org/create-order', payload),
   addOrgSeats: (additionalSeats: number) => api.post<any>('/payment/org/add-seats', { additionalSeats }),
@@ -251,16 +301,20 @@ export const orgApi = {
     api.post<{ activated: boolean; requiresReview: boolean }>('/payment/org/verify', payload),
 
   // Super Admin Org Control Plane
-  adminGetOrganizations: (filters: { page: number; q: string }, signal?: AbortSignal) => {
+  adminGetOrganizations: (filters: { page: number; q: string; status?: AdminOrganizationStatus }, signal?: AbortSignal) => {
     const search = new URLSearchParams({ page: String(filters.page), q: filters.q });
+    if (filters.status) search.set('status', filters.status);
     return api.get<{ organizations: AdminOrganization[]; page: number; pageSize: number; total: number }>(
       `/admin/organizations?${search}`,
       signal,
     );
   },
-  adminGetOrganizationDetail: (id: string) => api.get<any>(`/admin/organizations/${id}`),
-  adminUpdateOrgControls: (id: string, payload: any) =>
-    api.patch<{ organization: any }>(`/admin/organizations/${id}/controls`, payload),
+  adminGetOrganizationDetail: (id: string, signal?: AbortSignal) =>
+    api.get<AdminOrganizationDetail>(`/admin/organizations/${encodeURIComponent(id)}`, signal),
+  adminUpdateOrgControls: (id: string, payload: AdminOrganizationControls) =>
+    api.patch<{ organization: Omit<AdminOrganizationDetail['organization'], 'owner' | 'members'> }>(
+      `/admin/organizations/${encodeURIComponent(id)}/controls`, payload,
+    ),
   adminGetRevenueSummary: (signal?: AbortSignal) => api.get<{
     b2b: { revenueInr: number; totalOrganizations: number; activeOrgSeats: number };
     b2c: { revenueInr: number; capturedPayments: number };

@@ -1,16 +1,24 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Download, FileText, FolderLock, Trash2, UploadCloud } from 'lucide-react';
 import { orgApi, type OrgVaultAsset } from '../../lib/orgApi';
 import { useAuthStore } from '../../stores/authStore';
+import { DashboardState } from '../../components/dashboard/DashboardParts';
+import { useInstituteBatches } from '../../hooks/useInstituteBatches';
 
 export default function OrgVault() {
   const { organization, user } = useAuthStore();
   const canUploadPlaybooks = ['ORG_OWNER', 'ORG_ADMIN', 'TEACHER'].includes(organization?.role || '');
 
-  const [assets, setAssets] = useState<OrgVaultAsset[]>([]);
-  const [batches, setBatches] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const batchesQuery = useInstituteBatches();
+  const assetsQuery = useQuery({
+    queryKey: ['institute-vault', organization?.id, user?.id, organization?.role],
+    queryFn: ({ signal }) => orgApi.listVaultAssets(undefined, undefined, signal),
+  });
+  const assets = assetsQuery.data?.assets ?? [];
+  const batches = batchesQuery.data?.batches ?? [];
   const [uploading, setUploading] = useState(false);
 
   const [title, setTitle] = useState('');
@@ -18,22 +26,12 @@ export default function OrgVault() {
   const [batchId, setBatchId] = useState('');
   const [file, setFile] = useState<File | null>(null);
 
-  async function loadVault() {
-    try {
-      setLoading(true);
-      const [aRes, bRes] = await Promise.all([orgApi.listVaultAssets(), orgApi.getBatches()]);
-      setAssets(aRes.assets);
-      setBatches(bRes.batches);
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to load Cloudflare R2 vault');
-    } finally {
-      setLoading(false);
-    }
+  async function refreshVault() {
+    await Promise.all([
+      assetsQuery.refetch(),
+      queryClient.invalidateQueries({ queryKey: ['institute-overview', organization?.id] }),
+    ]);
   }
-
-  useEffect(() => {
-    loadVault();
-  }, []);
 
   async function handleUpload(e: FormEvent) {
     e.preventDefault();
@@ -49,7 +47,7 @@ export default function OrgVault() {
       toast.success('Uploaded directly to Cloudflare R2');
       setTitle('');
       setFile(null);
-      await loadVault();
+      await refreshVault();
     } catch (err: any) {
       toast.error(err.message || 'Upload failed');
     } finally {
@@ -58,10 +56,17 @@ export default function OrgVault() {
   }
 
   async function handleOpen(asset: OrgVaultAsset) {
+    const tab = window.open('', '_blank');
+    if (!tab) {
+      toast.error('Allow pop-ups to open the file.');
+      return;
+    }
+    tab.opener = null;
     try {
       const { downloadUrl } = await orgApi.getVaultAssetUrl(asset.id);
-      window.open(downloadUrl, '_blank', 'noopener,noreferrer');
+      tab.location.replace(downloadUrl);
     } catch (err: any) {
+      tab.close();
       toast.error(err.message || 'Failed to generate download link');
     }
   }
@@ -70,7 +75,7 @@ export default function OrgVault() {
     try {
       await orgApi.deleteVaultAsset(asset.id);
       toast.success('Deleted from Cloudflare R2');
-      await loadVault();
+      await refreshVault();
     } catch (err: any) {
       toast.error(err.message || 'Failed to delete asset');
     }
@@ -136,10 +141,12 @@ export default function OrgVault() {
         </form>
       )}
 
+      {canUploadPlaybooks && batchesQuery.isError && <DashboardState message="Could not refresh batch options." retry={() => void batchesQuery.refetch()} />}
+      {assetsQuery.isError && <DashboardState message="Could not refresh study vault files." retry={() => void assetsQuery.refetch()} />}
       <div className="rounded-xl border border-border bg-surface-0 overflow-hidden">
-        {loading ? (
-          <div className="p-6 text-sm text-secondary">Loading R2 vault...</div>
-        ) : assets.length === 0 ? (
+        {assetsQuery.isPending ? (
+          <div role="status" className="p-6 text-sm text-secondary">Loading vault files…</div>
+        ) : !assetsQuery.data ? null : assets.length === 0 ? (
           <div className="p-8 text-center text-sm text-secondary">No assets uploaded yet.</div>
         ) : (
           <div className="divide-y divide-border">

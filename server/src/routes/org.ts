@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../db';
 import { authenticate, AuthRequest } from '../middleware/auth';
@@ -17,6 +18,10 @@ import { resolveEffectiveRulesForUser } from '../services/orgRuleService';
 
 const router = Router();
 
+function studentBatchScope(req: AuthRequest): Prisma.BatchStudentWhereInput {
+  return req.orgRole === 'TEACHER' ? { batchId: { in: req.assignedBatchIds ?? [] } } : {};
+}
+
 function countRuleBreaches(reasons: unknown): number {
   if (!Array.isArray(reasons)) return 0;
   return reasons.filter((r) => typeof r === 'string' && /breach|exceed|violat|limit/i.test(r)).length;
@@ -31,7 +36,7 @@ router.get(
     try {
       const orgId = req.orgId!;
       const isTeacher = req.orgRole === 'TEACHER';
-      const batchFilter = isTeacher ? { batchId: { in: req.assignedBatchIds ?? [] } } : {};
+      const batchFilter = studentBatchScope(req);
 
       const [org, studentMembers, activeStaffCount, batchCount] = await Promise.all([
         prisma.organization.findUnique({
@@ -59,16 +64,25 @@ router.get(
             status: 'ACTIVE',
             ...(isTeacher ? { studentBatches: { some: batchFilter } } : {}),
           },
-          include: {
+          select: {
+            userId: true,
+            orgLoginId: true,
+            joinedAt: true,
             user: {
               select: {
-                id: true,
                 fullName: true,
-                coachMemories: { where: { severity: 'critical' }, select: { id: true } },
+                _count: { select: { coachMemories: { where: { severity: 'critical' } } } },
+                brokerConnections: {
+                  where: { isActive: true, lastSyncedAt: { not: null } },
+                  orderBy: { lastSyncedAt: 'desc' },
+                  take: 1,
+                  select: { lastSyncedAt: true },
+                },
               },
             },
             studentBatches: {
-              include: { batch: { select: { id: true, name: true } } },
+              where: batchFilter,
+              select: { batch: { select: { name: true } } },
             },
           },
         }),
@@ -88,6 +102,11 @@ router.get(
         }),
       ]);
 
+      if (!org) {
+        res.status(404).json({ error: 'Organization not found.' });
+        return;
+      }
+
       const studentIds = studentMembers.map((m) => m.userId);
       const { start, end } = getIndiaTradingDayRange();
 
@@ -96,11 +115,11 @@ router.get(
           ? await Promise.all([
               prisma.trade.findMany({
                 where: { organizationId: orgId, userId: { in: studentIds }, date: { gte: start, lte: end } },
-                select: { userId: true, disciplineScore: true, disciplineReasons: true },
+                select: { userId: true, disciplineReasons: true },
               }),
               prisma.trade.groupBy({
                 by: ['userId'],
-                where: { organizationId: orgId, userId: { in: studentIds }, disciplineScore: { not: null } },
+                where: { organizationId: orgId, userId: { in: studentIds } },
                 _avg: { disciplineScore: true },
                 _max: { date: true },
               }),
@@ -110,25 +129,32 @@ router.get(
       const scoreMap = new Map(recentScores.map((r) => [r.userId, r]));
       const nowMs = Date.now();
       let breachesTodayTotal = 0;
+      const breachesTodayByUser = new Map<string, number>();
+      for (const trade of todayTrades) {
+        const breaches = countRuleBreaches(trade.disciplineReasons);
+        breachesTodayByUser.set(trade.userId, (breachesTodayByUser.get(trade.userId) ?? 0) + breaches);
+        breachesTodayTotal += breaches;
+      }
 
       const candidates: RedFlagCandidate[] = studentMembers.map((m) => {
-        const userToday = todayTrades.filter((t) => t.userId === m.userId);
-        const breachesToday = userToday.reduce((sum, t) => sum + countRuleBreaches(t.disciplineReasons), 0);
-        breachesTodayTotal += breachesToday;
-
         const agg = scoreMap.get(m.userId);
-        const lastDate = agg?._max?.date ? new Date(agg._max.date).getTime() : m.joinedAt.getTime();
+        const lastDate = Math.max(
+          m.joinedAt.getTime(),
+          agg?._max.date?.getTime() ?? 0,
+          m.user.brokerConnections[0]?.lastSyncedAt?.getTime() ?? 0,
+        );
         const daysInactive = Math.max(0, Math.floor((nowMs - lastDate) / (24 * 60 * 60 * 1000)));
+        const score = agg?._avg.disciplineScore;
 
         return {
           studentUserId: m.userId,
           orgLoginId: m.orgLoginId,
           fullName: m.user.fullName,
           batchNames: m.studentBatches.map((b) => b.batch.name),
-          ruleBreachesToday: breachesToday,
-          criticalCoachPatterns: m.user.coachMemories.length,
+          ruleBreachesToday: breachesTodayByUser.get(m.userId) ?? 0,
+          criticalCoachPatterns: m.user._count.coachMemories,
           daysSinceLastSyncOrTrade: daysInactive,
-          avgDisciplineScore: agg?._avg?.disciplineScore ? Math.round(agg._avg.disciplineScore) : null,
+          avgDisciplineScore: score == null ? null : Math.round(score),
         };
       });
 
@@ -140,20 +166,19 @@ router.get(
           : null;
 
       res.json({
-        organization: org
-          ? {
-              ...org,
-              storageLimitBytes: org.storageLimitBytes.toString(),
-              storageUsedBytes: org.storageUsedBytes.toString(),
-            }
-          : null,
+        organization: {
+          ...org,
+          status: req.orgStatus ?? org.status,
+          storageLimitBytes: org.storageLimitBytes.toString(),
+          storageUsedBytes: org.storageUsedBytes.toString(),
+        },
         kpis: {
           activeStudents: studentMembers.length,
-          seatLimit: org?.seatLimit ?? 0,
+          seatLimit: org.seatLimit,
           activeStaff: activeStaffCount,
-          staffLimit: org?.staffLimit ?? 0,
+          staffLimit: org.staffLimit,
           activeBatches: batchCount,
-          activeTradersToday: new Set(todayTrades.map((t) => t.userId)).size,
+          activeTradersToday: breachesTodayByUser.size,
           breachesToday: breachesTodayTotal,
           avgDisciplineScore,
         },
@@ -174,7 +199,12 @@ router.get(
     try {
       const orgId = req.orgId!;
       const isTeacher = req.orgRole === 'TEACHER';
-      const batchId = typeof req.query.batchId === 'string' ? req.query.batchId : undefined;
+      const filter = z.uuid().optional().safeParse(req.query.batchId);
+      if (!filter.success) {
+        res.status(400).json({ error: 'Invalid batch ID.' });
+        return;
+      }
+      const batchId = filter.data;
 
       if (isTeacher && batchId && !(req.assignedBatchIds ?? []).includes(batchId)) {
         res.status(403).json({ error: 'Forbidden: batch is outside your assignment' });
@@ -188,7 +218,7 @@ router.get(
           ...(batchId
             ? { studentBatches: { some: { batchId } } }
             : isTeacher
-              ? { studentBatches: { some: { batchId: { in: req.assignedBatchIds ?? [] } } } }
+              ? { studentBatches: { some: studentBatchScope(req) } }
               : {}),
         },
         orderBy: { joinedAt: 'desc' },
@@ -212,7 +242,7 @@ router.get(
               },
             },
           },
-          studentBatches: { include: { batch: { select: { id: true, name: true } } } },
+          studentBatches: { where: studentBatchScope(req), select: { batch: { select: { id: true, name: true } } } },
         },
       });
 
@@ -224,17 +254,35 @@ router.get(
           ? await Promise.all([
               prisma.trade.findMany({
                 where: { organizationId: orgId, userId: { in: userIds }, date: { gte: start, lte: end } },
-                include: { screenshots: { select: { id: true } } },
+                select: {
+                  userId: true, disciplineScore: true, disciplineReasons: true, decisionNotes: true, mistakes: true,
+                  _count: { select: { screenshots: true } },
+                },
               }),
               prisma.journalEntry.findMany({
                 where: { userId: { in: userIds }, date: { gte: start, lte: end } },
+                orderBy: { date: 'desc' },
+                select: {
+                  userId: true, marketBias: true, keyLevels: true, watchlist: true,
+                  reflection: true, whatWentWell: true, whatToImprove: true,
+                },
               }),
             ])
           : [[], []];
 
+      const tradesByUser = new Map<string, typeof todayTrades>();
+      for (const trade of todayTrades) {
+        const trades = tradesByUser.get(trade.userId);
+        if (trades) trades.push(trade);
+        else tradesByUser.set(trade.userId, [trade]);
+      }
+      const journalsByUser = new Map<string, typeof todayJournals[number]>();
+      for (const journal of todayJournals) {
+        if (!journalsByUser.has(journal.userId)) journalsByUser.set(journal.userId, journal);
+      }
       const students = members.map((m) => {
-        const uTrades = todayTrades.filter((t) => t.userId === m.userId);
-        const uJournal = todayJournals.find((j) => j.userId === m.userId);
+        const uTrades = tradesByUser.get(m.userId) ?? [];
+        const uJournal = journalsByUser.get(m.userId);
         const syncedToday = m.user.brokerConnections.some(
           (b) => b.lastSyncedAt && b.lastSyncedAt >= start && b.lastSyncedAt <= end,
         );
@@ -249,7 +297,7 @@ router.get(
           trades: uTrades.map((t) => ({
             disciplineScore: t.disciplineScore,
             ruleBreachCount: countRuleBreaches(t.disciplineReasons),
-            hasScreenshot: t.screenshots.length > 0,
+            hasScreenshot: t._count.screenshots > 0,
             hasNotesOrMistakes: Boolean(t.decisionNotes || t.mistakes.length > 0),
           })),
         });
@@ -545,19 +593,26 @@ router.get(
   requireOrgRoles(['ORG_OWNER', 'ORG_ADMIN']),
   async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const staff = await prisma.organizationMember.findMany({
-        where: {
-          organizationId: req.orgId!,
-          role: { in: ['ORG_OWNER', 'ORG_ADMIN', 'TEACHER', 'STAFF'] },
-        },
-        orderBy: { joinedAt: 'asc' },
-        include: {
-          user: { select: { id: true, fullName: true, email: true } },
-          teacherBatches: { include: { batch: { select: { id: true, name: true } } } },
-        },
-      });
+      const [staff, settings] = await Promise.all([
+        prisma.organizationMember.findMany({
+          where: {
+            organizationId: req.orgId!,
+            role: { in: ['ORG_OWNER', 'ORG_ADMIN', 'TEACHER', 'STAFF'] },
+          },
+          orderBy: { joinedAt: 'asc' },
+          include: {
+            user: { select: { id: true, fullName: true, email: true } },
+            teacherBatches: { include: { batch: { select: { id: true, name: true } } } },
+          },
+        }),
+        prisma.organization.findUnique({
+          where: { id: req.orgId! },
+          select: { staffHidePnl: true, leaderboardEnabled: true },
+        }),
+      ]);
 
       res.json({
+        settings,
         staff: staff.map((s) => ({
           memberId: s.id,
           userId: s.userId,
@@ -674,13 +729,35 @@ router.post(
 );
 
 // PUT /api/org/batches/:batchId/rules — Set / update Batch Rule Template (Floor Lock)
+const tradingTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+const batchLossLimit = z.union([z.number(), z.string().regex(/^\d{1,20}(?:\.\d{1,10})?$/).transform(Number)])
+  .pipe(z.number().min(0).max(Number.MAX_SAFE_INTEGER));
+const batchRulesSchema = z.object({
+  windowStart: tradingTime.nullable().optional(),
+  windowEnd: tradingTime.nullable().optional(),
+  maxTradesPerDay: z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
+    .pipe(z.number().int().min(0).max(2_147_483_647)).nullable().optional(),
+  maxDailyLoss: batchLossLimit.nullable().optional(),
+  maxLossPerTrade: batchLossLimit.nullable().optional(),
+  allowedInstruments: z.array(z.string().trim().min(1).max(80)).max(100).optional(),
+  allowedMarkets: z.array(z.string().trim().min(1).max(80)).max(100).optional(),
+  customRules: z.array(z.string().trim().min(1).max(500)).max(100).optional(),
+  floorLocked: z.boolean().optional(),
+}).refine((rule) => !rule.windowStart || !rule.windowEnd || rule.windowStart <= rule.windowEnd);
+
 router.put(
   '/batches/:batchId/rules',
   authenticate,
   requireOrgRoles(['ORG_OWNER', 'ORG_ADMIN', 'TEACHER']),
   async (req: AuthRequest, res: Response): Promise<void> => {
+    const id = z.uuid().safeParse(req.params.batchId);
+    const rules = batchRulesSchema.safeParse(req.body);
+    if (!id.success || !rules.success || Object.keys(rules.data).length === 0) {
+      res.status(400).json({ error: 'Enter valid limits and a trading window before saving.' });
+      return;
+    }
     try {
-      const batchId = String(req.params.batchId);
+      const batchId = id.data;
       if (req.orgRole === 'TEACHER' && !(req.assignedBatchIds ?? []).includes(batchId)) {
         res.status(403).json({ error: 'Forbidden: batch is outside your assignment' });
         return;
@@ -694,30 +771,7 @@ router.put(
         return;
       }
 
-      const {
-        windowStart,
-        windowEnd,
-        maxTradesPerDay,
-        maxDailyLoss,
-        maxLossPerTrade,
-        allowedInstruments,
-        allowedMarkets,
-        customRules,
-        floorLocked,
-      } = req.body;
-
-      const data = {
-        windowStart: windowStart || null,
-        windowEnd: windowEnd || null,
-        maxTradesPerDay: maxTradesPerDay ? Number(maxTradesPerDay) : null,
-        maxDailyLoss: maxDailyLoss ? String(maxDailyLoss) : null,
-        maxLossPerTrade: maxLossPerTrade ? String(maxLossPerTrade) : null,
-        allowedInstruments: Array.isArray(allowedInstruments) ? allowedInstruments : [],
-        allowedMarkets: Array.isArray(allowedMarkets) ? allowedMarkets : [],
-        customRules: Array.isArray(customRules) ? customRules : [],
-        floorLocked: floorLocked !== undefined ? Boolean(floorLocked) : true,
-        updatedAt: new Date(),
-      };
+      const data = { ...rules.data, updatedAt: new Date() };
 
       const template = await prisma.batchRuleTemplate.upsert({
         where: { batchId },
@@ -859,58 +913,47 @@ router.get(
             organizationId: orgId,
             role: 'STUDENT',
             status: 'ACTIVE',
-            ...(isTeacher ? { studentBatches: { some: { batchId: { in: req.assignedBatchIds ?? [] } } } } : {}),
+            ...(isTeacher ? { studentBatches: { some: studentBatchScope(req) } } : {}),
           },
-          include: {
-            user: { select: { id: true, fullName: true } },
-            studentBatches: { include: { batch: { select: { id: true, name: true } } } },
+          select: {
+            userId: true,
+            orgLoginId: true,
+            user: { select: { fullName: true } },
           },
         }),
       ]);
 
       const studentIds = students.map((s) => s.userId);
-      const trades =
+      const [topMistakes, scores] =
         studentIds.length > 0
-          ? await prisma.trade.findMany({
-              where: { organizationId: orgId, userId: { in: studentIds } },
-              select: { userId: true, disciplineScore: true, mistakes: true },
-            })
-          : [];
+          ? await Promise.all([
+              prisma.$queryRaw<Array<{ mistake: string; count: number }>>`
+                SELECT tag.mistake, COUNT(*)::int AS count
+                FROM trades CROSS JOIN LATERAL unnest(trades.mistakes) AS tag(mistake)
+                WHERE organization_id = ${orgId}::uuid
+                  AND user_id IN (${Prisma.join(studentIds.map((id) => Prisma.sql`${id}::uuid`))})
+                GROUP BY tag.mistake ORDER BY count DESC, tag.mistake ASC LIMIT 10`,
+              org?.leaderboardEnabled ? prisma.trade.groupBy({
+                by: ['userId'],
+                where: { organizationId: orgId, userId: { in: studentIds }, disciplineScore: { not: null } },
+                _avg: { disciplineScore: true },
+                _count: { disciplineScore: true },
+              }) : [],
+            ])
+          : [[], []];
+      const studentsById = new Map(students.map((student) => [student.userId, student]));
 
-      const mistakeCounts = new Map<string, number>();
-      const studentScores = new Map<string, { sum: number; count: number }>();
-
-      for (const t of trades) {
-        for (const m of t.mistakes || []) {
-          mistakeCounts.set(m, (mistakeCounts.get(m) || 0) + 1);
-        }
-        if (t.disciplineScore != null) {
-          const cur = studentScores.get(t.userId) || { sum: 0, count: 0 };
-          cur.sum += t.disciplineScore;
-          cur.count += 1;
-          studentScores.set(t.userId, cur);
-        }
-      }
-
-      const topMistakes = Array.from(mistakeCounts.entries())
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 10)
-        .map(([mistake, count]) => ({ mistake, count }));
-
-      const leaderboard = org?.leaderboardEnabled
-        ? students
-            .map((s) => {
-              const agg = studentScores.get(s.userId);
-              return {
-                orgLoginId: s.orgLoginId,
-                fullName: s.user.fullName,
-                avgDisciplineScore: agg && agg.count > 0 ? Math.round(agg.sum / agg.count) : 0,
-                tradesCount: agg?.count ?? 0,
-              };
-            })
-            .sort((a, b) => b.avgDisciplineScore - a.avgDisciplineScore)
-            .slice(0, 25)
-        : [];
+      const leaderboard = scores.flatMap((score) => {
+        const student = studentsById.get(score.userId);
+        const average = score._avg.disciplineScore;
+        if (!student || average == null) return [];
+        return [{
+          orgLoginId: student.orgLoginId,
+          fullName: student.user.fullName,
+          avgDisciplineScore: Math.round(average),
+          tradesCount: score._count.disciplineScore,
+        }];
+      }).sort((a, b) => b.avgDisciplineScore - a.avgDisciplineScore || a.orgLoginId.localeCompare(b.orgLoginId)).slice(0, 25);
 
       res.json({
         topMistakes,

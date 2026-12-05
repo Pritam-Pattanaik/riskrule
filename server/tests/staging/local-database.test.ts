@@ -16,6 +16,7 @@ let settleCapturedPayment: typeof import('../../src/services/billing').settleCap
 let redis: typeof import('../../src/lib/redis').redis;
 const connect = Socket.prototype.connect;
 const playwrightModule = process.env.RISK_STAGING_PLAYWRIGHT_MODULE;
+const dashboardScreenshots = process.env.RISK_STAGING_DASHBOARD_SCREENSHOTS;
 
 function requireLocalDatabase(key: 'DATABASE_URL' | 'PIPELINE_DATABASE_URL', database: string): void {
   const url = new URL(process.env[key] ?? '');
@@ -91,7 +92,7 @@ after(async () => {
   Socket.prototype.connect = connect;
 });
 
-async function change(path: string, body: object, token?: string) {
+async function change(path: string, body: object, token?: string, method: 'POST' | 'PATCH' | 'PUT' | 'DELETE' = 'POST') {
   const csrf = await fetch(api + '/auth/csrf');
   assert.equal(csrf.status, 200);
   const cookie = csrf.headers.get('set-cookie')?.split(';')[0];
@@ -99,7 +100,7 @@ async function change(path: string, body: object, token?: string) {
   const { csrfToken } = await csrf.json();
   const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken, Cookie: cookie,
     ...(token ? { Authorization: 'Bearer ' + token } : {}) };
-  return fetch(api + path, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(8000) });
+  return fetch(api + path, { method, headers, body: JSON.stringify(body), signal: AbortSignal.timeout(8000) });
 }
 
 function get(path: string, token: string) {
@@ -175,6 +176,72 @@ test('organization registration, role sign-in, and concurrent seat provisioning 
   assert.equal((await get('/org/students/' + member.userId, second.token)).status, 404);
 });
 
+test('institute metrics preserve zero scores, teacher scope, and saved batch restrictions', async () => {
+  const { signAccessToken } = await import('../../src/lib/jwt');
+  const academy = await signupAcademy();
+  const organizationId = academy.organization.id;
+  await prisma.organization.update({ where: { id: organizationId }, data: { leaderboardEnabled: true } });
+  const assigned = await prisma.batch.create({ data: { organizationId, name: 'Assigned batch' } });
+  const unassigned = await prisma.batch.create({ data: { organizationId, name: 'Unassigned batch' } });
+  const teacher = await prisma.user.create({ data: { email: 'teacher-' + id() + '@example.com', password: 'fixture' } });
+  const teacherMember = await prisma.organizationMember.create({
+    data: { userId: teacher.id, organizationId, orgLoginId: 'TCH', role: 'TEACHER' },
+  });
+  await prisma.batchTeacher.create({ data: { batchId: assigned.id, memberId: teacherMember.id } });
+  const addStudent = async (orgLoginId: string, batchIds: string[]) => {
+    const response = await change('/org/students', { fullName: 'Student ' + orgLoginId, orgLoginId, batchIds }, academy.token);
+    assert.equal(response.status, 201, await response.clone().text());
+    return (await response.json()).credential.userId as string;
+  };
+  const visible = await addStudent('VISIBLE', [assigned.id, unassigned.id]);
+  const hidden = await addStudent('HIDDEN', [unassigned.id]);
+  await addStudent('UNSCORED', [assigned.id]);
+  const trade = { organizationId, broker: 'manual', date: new Date(), symbol: 'QA', market: 'NSE', instrumentType: 'EQUITY' };
+  await prisma.trade.createMany({ data: [
+    { ...trade, userId: visible, disciplineScore: 0, status: 'WIN', mistakes: ['Visible mistake'], disciplineReasons: ['Daily limit breach'] },
+    { ...trade, userId: hidden, disciplineScore: 100, status: 'LOSS', mistakes: ['Hidden mistake'] },
+  ] });
+
+  const token = signAccessToken({ ...teacher, orgId: organizationId });
+  const overview = await get('/org/overview', token);
+  assert.equal(overview.status, 200, await overview.clone().text());
+  const { kpis, redFlagRadar } = await overview.json();
+  assert.equal(kpis.activeStudents, 2);
+  assert.equal(kpis.activeTradersToday, 1);
+  assert.equal(kpis.avgDisciplineScore, 0);
+  assert.equal(kpis.breachesToday, 1);
+  assert.deepEqual(redFlagRadar[0].batchNames, ['Assigned batch']);
+  assert(redFlagRadar[0].flags.includes('LOW_DISCIPLINE'));
+  const roster = await get('/org/students', token);
+  assert.equal(roster.status, 200, await roster.clone().text());
+  assert((await roster.json()).students.every((student: { batches: Array<{ id: string }> }) =>
+    student.batches.every((batch) => batch.id === assigned.id)));
+  assert.equal((await get('/org/students?batchId=' + unassigned.id, token)).status, 403);
+  const analytics = await get('/org/analytics', token);
+  assert.equal(analytics.status, 200, await analytics.clone().text());
+  const insights = await analytics.json();
+  assert.deepEqual(insights.topMistakes, [{ mistake: 'Visible mistake', count: 1 }]);
+  assert.deepEqual(insights.leaderboard.map((student: { orgLoginId: string; avgDisciplineScore: number }) =>
+    [student.orgLoginId, student.avgDisciplineScore]), [['VISIBLE', 0]]);
+  await prisma.batchRuleTemplate.create({ data: { batchId: assigned.id, allowedMarkets: ['NSE'], customRules: ['Keep position sizes small'] } });
+  const path = '/org/batches/' + assigned.id + '/rules';
+  assert.equal((await change(path, { maxTradesPerDay: -1 }, token, 'PUT')).status, 400);
+  const saved = await change(path, { maxTradesPerDay: 0 }, token, 'PUT');
+  assert.equal(saved.status, 200, await saved.clone().text());
+  const { ruleTemplate } = await saved.json();
+  assert.equal(ruleTemplate.maxTradesPerDay, 0);
+  assert.deepEqual(ruleTemplate.allowedMarkets, ['NSE']);
+  assert.deepEqual(ruleTemplate.customRules, ['Keep position sizes small']);
+  const bill = await get('/payment/org/status', academy.token);
+  assert.equal(bill.status, 200, await bill.clone().text());
+  assert.equal((await bill.json()).seats.activeStudents, 3);
+  assert.equal((await get('/payment/org/status', token)).status, 403);
+  for (const path of ['/org/staff', '/org/batches', '/org/audit-logs', '/org/vault/assets', '/payment/org/plans']) {
+    const response = await get(path, academy.token);
+    assert.equal(response.status, 200, path + ': ' + await response.clone().text());
+  }
+});
+
 test('built frontend completes institute registration, owner sign-in, and first student access', {
   skip: !playwrightModule && 'Set RISK_STAGING_PLAYWRIGHT_MODULE to a Playwright installation',
 }, async () => {
@@ -212,6 +279,10 @@ test('built frontend completes institute registration, owner sign-in, and first 
     await page.getByRole('button', { name: 'Start institute trial' }).click();
     assert.equal((await signup).status(), 201);
     await page.getByRole('heading', { name: `${institute} dashboard` }).waitFor();
+    if (dashboardScreenshots) {
+      await page.getByRole('heading', { name: 'Students needing review' }).waitFor();
+      await page.screenshot({ path: resolve(dashboardScreenshots, 'institute-mobile.png') });
+    }
     assert((await registration.context.cookies()).some((cookie: { name: string; httpOnly: boolean; secure: boolean }) =>
       cookie.name === 'token' && cookie.httpOnly && cookie.secure));
     await page.reload();
@@ -292,10 +363,161 @@ test('admin organization filters paginate database results and honor the current
   assert.equal(secondPage.organizations.length, 25);
   assert.equal(new Set([...firstPage.organizations, ...secondPage.organizations].map(org => org.id)).size, 50);
   assert.equal((await get('/admin/revenue/summary', token)).status, 403);
+  assert.equal((await get('/admin/stats', token)).status, 403);
+  const orgId = firstPage.organizations[0].id;
+  const controls = '/admin/organizations/' + orgId + '/controls';
+  assert.equal((await change(controls, { seatLimit: 12 }, token, 'PATCH')).status, 403);
   await prisma.user.update({ where: { id: admin.id }, data: { role: 'SUPER_ADMIN' } });
   assert.equal((await get('/admin/revenue/summary', token)).status, 200);
+  for (const path of [
+    '/admin/strategies', '/admin/brokers', '/admin/ai-insights', '/admin/audit-logs', '/admin/settings',
+    '/admin/affiliates/stats', '/admin/affiliates/list', '/admin/affiliates/payouts', '/admin/affiliates/referrals',
+    '/platform-rules',
+  ]) {
+    const response = await get(path, token);
+    assert.equal(response.status, 200, path + ': ' + await response.clone().text());
+  }
+  for (const sort of ['createdAt', 'totalTrades', 'netPnl']) {
+    const users = await get('/admin/users/list?limit=2&sort=' + sort, token);
+    assert.equal(users.status, 200, await users.clone().text());
+    assert.equal((await users.json()).users.length, 2);
+  }
+  const filteredTrades = await get('/admin/trades?status=LOSS', token);
+  assert.equal(filteredTrades.status, 200, await filteredTrades.clone().text());
+  const filtered = await filteredTrades.json();
+  assert(filtered.total > 0);
+  assert.equal(filtered.stats.winRate, 0);
+  const groupedTrades = await get('/admin/trades/by-user?limit=1', token);
+  assert.equal(groupedTrades.status, 200, await groupedTrades.clone().text());
+  const groups = await groupedTrades.json();
+  assert.equal(groups.userGroups.length, 1);
+  assert.equal(groups.totalPages, groups.totalUsers);
+  assert.equal((await get('/admin/trades?endDate=invalid', token)).status, 400);
+  const metrics = await get('/admin/stats', token);
+  assert.equal(metrics.status, 200, await metrics.clone().text());
+  assert((await metrics.json()).totalUsers >= 1);
+  const activity = await get('/admin/stats/activity', token);
+  assert.equal(activity.status, 200, await activity.clone().text());
+  assert((await activity.json()).activity.some((item: { userId: string; description: string }) =>
+    item.userId === admin.id && item.description === 'Account created'));
+  for (const [period, length] of [['daily', 30], ['weekly', 12], ['monthly', 12]] as const) {
+    const trends = await get('/admin/stats/charts?period=' + period, token);
+    assert.equal(trends.status, 200, await trends.clone().text());
+    const { userSignups, tradeVolume } = await trends.json();
+    assert.equal(userSignups.length, length);
+    assert.equal(tradeVolume.length, length);
+    assert(userSignups.some((bucket: { count: number }) => bucket.count === 0));
+    assert.deepEqual(userSignups.map((bucket: { date: string }) => bucket.date), tradeVolume.map((bucket: { date: string }) => bucket.date));
+  }
+  const quota = 1_234_567_890n;
+  await prisma.organization.update({ where: { id: orgId }, data: { storageLimitBytes: quota } });
+  assert.equal((await change(controls, { storageLimitBytes: '1.5' }, token, 'PATCH')).status, 400);
+  const saved = await change(controls, { seatLimit: 12, status: 'ACTIVE' }, token, 'PATCH');
+  assert.equal(saved.status, 200, await saved.clone().text());
+  assert.equal((await saved.json()).organization.storageLimitBytes, quota.toString());
+  const { organizations } = await (await get(path + '&status=ACTIVE', token)).json();
+  assert.deepEqual(organizations.map((org: { id: string }) => org.id), [orgId]);
+  assert.equal((await get('/admin/organizations/invalid', token)).status, 400);
+  assert(await prisma.auditLog.findFirst({ where: { targetId: orgId, action: 'ADMIN_ORG_CONTROLS_UPDATED' } }));
+  const target = await prisma.user.create({ data: { email: 'role-' + id() + '@example.com', password: 'fixture' } });
+  const roleEdit = '/admin/users/' + target.id + '/role';
+  assert.equal((await change(roleEdit, { role: 'SUPER_ADMIN' }, token, 'PATCH')).status, 403);
+  assert.equal((await change(roleEdit, { role: 'ADMIN' }, token, 'PATCH')).status, 200);
+  assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: target.id } })).role, 'ADMIN');
+  assert(await prisma.auditLog.findFirst({ where: { targetId: target.id, action: 'CHANGE_ROLE' } }));
+  const owner = await prisma.user.create({ data: { email: 'owner-delete-' + id() + '@example.com', password: 'fixture' } });
+  await prisma.organization.create({ data: { ownerId: owner.id, orgCode: 'KEEP' + id(), name: 'Ownership guard fixture' } });
+  assert.equal((await change('/admin/users/' + owner.id, {}, token, 'DELETE')).status, 409);
+  assert.equal(await prisma.auditLog.count({ where: { targetId: owner.id, action: 'DELETE_USER' } }), 0);
+  assert.equal((await change('/admin/users/' + target.id, {}, token, 'DELETE')).status, 200);
+  assert.equal(await prisma.user.findUnique({ where: { id: target.id } }), null);
+  assert(await prisma.auditLog.findFirst({ where: { targetId: target.id, action: 'DELETE_USER' } }));
   await prisma.user.update({ where: { id: admin.id }, data: { role: 'USER' } });
   assert.equal((await get(path, token)).status, 403);
+});
+
+test('built admin dashboards support role navigation, recovery, and quota edits on desktop and mobile', {
+  skip: !playwrightModule && 'Set RISK_STAGING_PLAYWRIGHT_MODULE to a Playwright installation',
+}, async () => {
+  assert(playwrightModule);
+  const { chromium } = createRequire(__filename)(playwrightModule);
+  const { signAccessToken } = await import('../../src/lib/jwt');
+  const orgCode = 'DASHBOARD' + id();
+  const admin = await prisma.user.create({ data: { email: 'staff-' + id() + '@example.com', password: 'fixture', role: 'ADMIN' } });
+  const superAdmin = await prisma.user.create({ data: { email: 'platform-' + id() + '@example.com', password: 'fixture', role: 'SUPER_ADMIN' } });
+  const organization = await prisma.organization.create({
+    data: { name: 'Dashboard Academy', orgCode, ownerId: admin.id, storageLimitBytes: 1_234_567_890n },
+  });
+  const browser = await chromium.launch({ channel: 'chrome' });
+  const origin = new URL(api).origin;
+  try {
+    for (const [width, actor] of [[390, admin], [1440, superAdmin]] as const) {
+      const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
+      await context.addCookies([{ name: 'token', value: signAccessToken(actor), url: origin, httpOnly: true }]);
+      await context.route('**/*', (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+      const page = await context.newPage();
+      page.setDefaultTimeout(12_000);
+      const statsRequests: string[] = [];
+      page.on('request', (request) => {
+        if (new URL(request.url()).pathname.startsWith('/api/admin/stats')) statsRequests.push(request.url());
+      });
+      if (actor.role === 'SUPER_ADMIN') {
+        await page.route('**/api/admin/stats/activity', (route) => route.fulfill({ status: 503, json: { error: 'Staging retry fixture' } }));
+      }
+      await page.goto(origin + '/app/admin');
+      await page.getByRole('button', { name: 'Customize', exact: true }).click();
+      await page.getByRole('button', { name: 'Reject optional cookies', exact: true }).click();
+      if (actor.role === 'SUPER_ADMIN') {
+        await page.getByRole('heading', { name: 'Platform overview' }).waitFor();
+        await page.getByText('Could not refresh activity.').waitFor();
+        await page.unroute('**/api/admin/stats/activity');
+        await page.getByRole('button', { name: 'Retry' }).click();
+        await page.getByText(/Account created ·/).first().waitFor();
+        await page.getByRole('button', { name: 'Weekly' }).click();
+        await page.getByText('12 weeks · UTC').waitFor();
+        if (dashboardScreenshots) {
+          await page.getByRole('img', { name: /New accounts by period/ }).waitFor();
+          await page.screenshot({ path: resolve(dashboardScreenshots, 'super-admin-desktop.png') });
+        }
+        await page.getByRole('navigation', { name: 'Dashboard navigation' }).getByRole('link', { name: 'Organizations' }).click();
+      } else {
+        assert.equal(statsRequests.length, 0);
+        await page.getByRole('button', { name: 'Open navigation' }).click();
+        await page.getByRole('dialog', { name: 'Admin' }).getByRole('link', { name: 'Organizations' }).waitFor();
+        await page.keyboard.press('Escape');
+        await page.getByRole('dialog').waitFor({ state: 'hidden' });
+      }
+      await page.getByRole('heading', { name: 'Organizations' }).waitFor();
+      await page.getByRole('searchbox', { name: 'Search organizations' }).fill(orgCode);
+      await page.getByRole('button', { name: 'Search', exact: true }).click();
+      await page.getByText('1 organization', { exact: true }).waitFor();
+      if (dashboardScreenshots && actor.role === 'ADMIN') {
+        await page.screenshot({ path: resolve(dashboardScreenshots, 'admin-mobile.png') });
+      }
+      await page.getByRole('link', { name: actor.role === 'ADMIN' ? 'View Dashboard Academy' : 'Manage Dashboard Academy' }).click();
+      await page.getByRole('heading', { name: 'Dashboard Academy' }).waitFor();
+      assert(await page.locator('.workspace-content').evaluate((element) => element.scrollWidth <= element.clientWidth));
+      const edit = page.getByRole('button', { name: 'Edit controls' });
+      if (actor.role === 'ADMIN') {
+        assert.equal(await edit.count(), 0);
+        assert.equal(statsRequests.length, 0);
+      } else {
+        await edit.click();
+        await page.getByLabel('Student seat limit').fill('12');
+        await page.getByRole('button', { name: 'Save changes' }).click();
+        await page.getByText('12 students', { exact: true }).waitFor();
+        assert.equal((await prisma.organization.findUniqueOrThrow({ where: { id: organization.id } })).storageLimitBytes, 1_234_567_890n);
+        await page.getByRole('navigation', { name: 'Dashboard navigation' }).getByRole('link', { name: 'Trades' }).click();
+        await page.getByRole('heading', { name: 'Super Admin Trades Explorer' }).waitFor();
+        const stream = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/admin/trades');
+        await page.getByRole('button', { name: 'All Trades Stream' }).click();
+        assert.equal((await stream).status(), 200);
+      }
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+  }
 });
 
 test('concurrent retail settlement records one activation in PostgreSQL', async () => {

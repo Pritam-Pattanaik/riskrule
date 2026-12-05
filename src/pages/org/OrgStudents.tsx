@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
@@ -13,16 +14,24 @@ import {
 } from 'lucide-react';
 import { orgApi, type OrgStudentSummary, type ProvisionedCredential } from '../../lib/orgApi';
 import { useAuthStore } from '../../stores/authStore';
+import { DashboardState } from '../../components/dashboard/DashboardParts';
+import { useInstituteBatches } from '../../hooks/useInstituteBatches';
 import BatchAssignmentControl from './BatchAssignmentControl';
 
 export default function OrgStudents() {
-  const { organization } = useAuthStore();
+  const organization = useAuthStore((state) => state.organization);
+  const userId = useAuthStore((state) => state.user?.id);
+  const queryClient = useQueryClient();
   const canManage = organization?.role === 'ORG_OWNER' || organization?.role === 'ORG_ADMIN';
 
-  const [students, setStudents] = useState<OrgStudentSummary[]>([]);
-  const [batches, setBatches] = useState<any[]>([]);
   const [selectedBatchId, setSelectedBatchId] = useState<string>('');
-  const [loading, setLoading] = useState(true);
+  const batchesQuery = useInstituteBatches();
+  const studentsQuery = useQuery({
+    queryKey: ['institute-students', organization?.id, userId, organization?.role, selectedBatchId],
+    queryFn: ({ signal }) => orgApi.getStudents(selectedBatchId || undefined, signal),
+  });
+  const students = studentsQuery.data?.students ?? [];
+  const batches = batchesQuery.data?.batches ?? [];
 
   const [showCreate, setShowCreate] = useState(false);
   const [showBulk, setShowBulk] = useState(false);
@@ -34,25 +43,15 @@ export default function OrgStudents() {
   const [issuedCredentials, setIssuedCredentials] = useState<ProvisionedCredential[] | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  async function loadData(filterBatchId?: string) {
-    try {
-      setLoading(true);
-      const [sRes, bRes] = await Promise.all([
-        orgApi.getStudents(filterBatchId || undefined),
-        orgApi.getBatches(),
-      ]);
-      setStudents(sRes.students);
-      setBatches(bRes.batches);
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to load students');
-    } finally {
-      setLoading(false);
-    }
+  async function refreshStudents() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['institute-students', organization?.id] }),
+      queryClient.invalidateQueries({ queryKey: ['institute-batches', organization?.id] }),
+      queryClient.invalidateQueries({ queryKey: ['institute-overview', organization?.id] }),
+      queryClient.invalidateQueries({ queryKey: ['institute-analytics', organization?.id] }),
+      queryClient.invalidateQueries({ queryKey: ['institute-billing-status', organization?.id] }),
+    ]);
   }
-
-  useEffect(() => {
-    loadData(selectedBatchId);
-  }, [selectedBatchId]);
 
   async function handleCreateStudent(e: FormEvent) {
     e.preventDefault();
@@ -71,7 +70,7 @@ export default function OrgStudents() {
       setOrgLoginId('');
       setEmail('');
       toast.success(`Student ${res.credential.orgLoginId} created`);
-      await loadData(selectedBatchId);
+      await refreshStudents();
     } catch (err: any) {
       toast.error(err.message || 'Failed to create student');
     } finally {
@@ -110,7 +109,7 @@ export default function OrgStudents() {
       setShowBulk(false);
       setBulkText('');
       toast.success(`Created ${res.count} student accounts`);
-      await loadData(selectedBatchId);
+      await refreshStudents();
     } catch (err: any) {
       toast.error(err.message || 'Bulk provisioning failed');
     } finally {
@@ -122,7 +121,7 @@ export default function OrgStudents() {
     try {
       await orgApi.updateMemberStatus(s.memberId, nextStatus);
       toast.success(`${s.orgLoginId} marked ${nextStatus}`);
-      await loadData(selectedBatchId);
+      await refreshStudents();
     } catch (err: any) {
       toast.error(err.message || 'Failed to update status');
     }
@@ -143,6 +142,7 @@ export default function OrgStudents() {
         },
       ]);
       toast.success(`Temporary password issued for ${s.orgLoginId}`);
+      await refreshStudents();
     } catch (err: any) {
       toast.error(err.message || 'Failed to reset password');
     }
@@ -359,10 +359,12 @@ export default function OrgStudents() {
 
       {/* Student Roster Table */}
       <div className="rounded-xl border border-border bg-surface-0 overflow-x-auto">
-        {loading ? (
-          <div className="p-6 text-sm text-secondary">Loading students...</div>
-        ) : students.length === 0 ? (
-          <div className="p-8 text-center text-sm text-secondary">No students provisioned yet.</div>
+        {studentsQuery.isError && <DashboardState message="Could not refresh students." retry={() => void studentsQuery.refetch()} />}
+        {batchesQuery.isError && <DashboardState message="Could not refresh batch options." retry={() => void batchesQuery.refetch()} />}
+        {studentsQuery.isPending ? (
+          <div role="status" className="p-6 text-sm text-secondary">Loading students…</div>
+        ) : !studentsQuery.data ? null : students.length === 0 ? (
+          <div className="p-8 text-center text-sm text-secondary">{selectedBatchId ? 'No students match this batch.' : 'No students in this view.'}</div>
         ) : (
           <table className="w-full text-left text-sm">
             <thead className="border-b border-border bg-surface-1 text-xs uppercase text-tertiary">
@@ -398,7 +400,7 @@ export default function OrgStudents() {
                     </div>
                     {canManage && s.status === 'ACTIVE' && (
                       <BatchAssignmentControl memberId={s.memberId} memberName={s.fullName || s.orgLoginId}
-                        selected={s.batches} options={batches} onSaved={() => loadData(selectedBatchId)} />
+                        selected={s.batches} options={batches} onSaved={refreshStudents} />
                     )}
                   </td>
                   <td className="px-4 py-3 text-xs">

@@ -1,4 +1,6 @@
 import { Router, Response } from 'express';
+import { z } from 'zod';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../db';
 import { authenticate, requireRoles, AuthRequest } from '../middleware/auth';
 import { sanitizeBrokerConnection } from '../lib/crypto';
@@ -32,50 +34,39 @@ router.get('/users', authenticate, requireRoles(['SUB_ADMIN', 'ADMIN', 'SUPER_AD
 
 // PATCH /api/admin/users/:id/role
 router.patch('/users/:id/role', authenticate, requireRoles(['SUPER_ADMIN']), async (req: AuthRequest, res: Response): Promise<void> => {
+  const id = z.uuid().safeParse(req.params.id);
+  const input = z.object({ role: z.enum(['USER', 'SUB_ADMIN', 'ADMIN', 'SUPER_ADMIN']) }).safeParse(req.body);
+  if (!id.success || !input.success) {
+    res.status(400).json({ error: 'Invalid user ID or role.' });
+    return;
+  }
+  const targetUserId = id.data;
+  const { role } = input.data;
+  if (role === 'SUPER_ADMIN' || targetUserId === req.userId) {
+    res.status(403).json({ error: 'This role change is restricted.' });
+    return;
+  }
   try {
-    const targetUserId = req.params.id as string;
-    const { role } = req.body;
-
-    if (!['USER', 'SUB_ADMIN', 'ADMIN', 'SUPER_ADMIN'].includes(role)) {
-      res.status(400).json({ error: 'Invalid role' });
-      return;
-    }
-
-    // Prevent promoting users to SUPER_ADMIN through the admin panel.
-    // SUPER_ADMIN accounts should only be created via the seed-admin script.
-    if (role === 'SUPER_ADMIN') {
-      res.status(403).json({ error: 'Cannot promote to SUPER_ADMIN via the admin panel. Use the seed-admin script instead.' });
-      return;
-    }
-
-    const existingUser = await prisma.user.findUnique({ where: { id: targetUserId } });
-    if (!existingUser) {
-      res.status(404).json({ error: 'User not found' });
-      return;
-    }
-    const oldRole = existingUser.role;
-
-    const updated = await prisma.user.update({
-      where: { id: targetUserId },
-      data: { role, updatedAt: new Date() },
+    const result = await prisma.$transaction(async (tx) => {
+      const existing = await tx.user.findUnique({
+        where: { id: targetUserId }, select: { id: true, role: true, email: true, fullName: true },
+      });
+      if (!existing) return { status: 404, data: { error: 'User not found.' } };
+      if (existing.role === 'SUPER_ADMIN') return { status: 403, data: { error: 'This role change is restricted.' } };
+      if (existing.role === role) return { status: 200, data: existing };
+      const { count } = await tx.user.updateMany({
+        where: { id: targetUserId, role: existing.role }, data: { role, updatedAt: new Date() },
+      });
+      if (!count) return { status: 409, data: { error: 'The role changed. Refresh and try again.' } };
+      await tx.auditLog.create({
+        data: {
+          adminId: req.userId!, action: 'CHANGE_ROLE', targetType: 'user', targetId: targetUserId,
+          details: JSON.stringify({ oldRole: existing.role, newRole: role, email: existing.email }),
+        },
+      });
+      return { status: 200, data: { ...existing, role } };
     });
-
-    await prisma.auditLog.create({
-      data: {
-        adminId: req.userId!,
-        action: 'CHANGE_ROLE',
-        targetType: 'user',
-        targetId: targetUserId,
-        details: JSON.stringify({ oldRole, newRole: role, email: updated.email }),
-      }
-    });
-
-    res.json({
-      id: updated.id,
-      email: updated.email,
-      fullName: updated.fullName,
-      role: updated.role
-    });
+    res.status(result.status).json(result.data);
   } catch (err: any) {
     console.error('Update user role error:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -85,50 +76,37 @@ router.patch('/users/:id/role', authenticate, requireRoles(['SUPER_ADMIN']), asy
 // GET /api/admin/stats
 router.get('/stats', authenticate, requireRoles(['SUPER_ADMIN']), async (_req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const [userCount, tradeStats, brokerStats, aiCount] = await Promise.all([
-      prisma.user.count(),
-      prisma.$queryRaw<any[]>`SELECT COUNT(*)::int as total, COALESCE(SUM(net_pnl), 0)::float as "totalPnl", COUNT(CASE WHEN status = 'WIN' THEN 1 END)::int as wins FROM trades`,
+    const now = Date.now();
+    const thirtyDaysAgo = new Date(now - 30 * 86_400_000);
+    const sixtyDaysAgo = new Date(now - 60 * 86_400_000);
+    type RecentCounts = { total: number; recent: number; previous: number };
+    const [[users], [trades], activeBrokers, aiInsights] = await Promise.all([
+      prisma.$queryRaw<RecentCounts[]>`
+        SELECT COUNT(*)::int AS total,
+          COUNT(*) FILTER (WHERE created_at >= ${thirtyDaysAgo})::int AS recent,
+          COUNT(*) FILTER (WHERE created_at >= ${sixtyDaysAgo} AND created_at < ${thirtyDaysAgo})::int AS previous
+        FROM users`,
+      prisma.$queryRaw<Array<RecentCounts & { totalPnl: number; wins: number }>>`
+        SELECT COUNT(*)::int AS total, COALESCE(SUM(net_pnl), 0)::float AS "totalPnl",
+          COUNT(*) FILTER (WHERE status = 'WIN')::int AS wins,
+          COUNT(*) FILTER (WHERE created_at >= ${thirtyDaysAgo})::int AS recent,
+          COUNT(*) FILTER (WHERE created_at >= ${sixtyDaysAgo} AND created_at < ${thirtyDaysAgo})::int AS previous
+        FROM trades`,
       prisma.brokerConnection.count({ where: { isActive: true } }),
-      prisma.aiInsight.count()
+      prisma.aiInsight.count(),
     ]);
-
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    const sixtyDaysAgo = new Date();
-    sixtyDaysAgo.setDate(sixtyDaysAgo.getDate() - 60);
-
-    const recentUsers = await prisma.user.count({ where: { createdAt: { gte: thirtyDaysAgo } } });
-    const prevUsers = await prisma.user.count({ where: { createdAt: { gte: sixtyDaysAgo, lt: thirtyDaysAgo } } });
-
-    const recentTrades = await prisma.trade.count({ where: { createdAt: { gte: thirtyDaysAgo } } });
-    const prevTrades = await prisma.trade.count({ where: { createdAt: { gte: sixtyDaysAgo, lt: thirtyDaysAgo } } });
-
-    const stats = tradeStats[0] || { total: 0, totalPnl: 0, wins: 0 };
-    const winRate = stats.total > 0 ? ((stats.wins / stats.total) * 100) : 0;
-
-    let userGrowth = 0;
-    if (prevUsers > 0) {
-      userGrowth = Math.round(((recentUsers - prevUsers) / prevUsers) * 100);
-    } else if (recentUsers > 0) {
-      userGrowth = 100;
-    }
-
-    let tradeGrowth = 0;
-    if (prevTrades > 0) {
-      tradeGrowth = Math.round(((recentTrades - prevTrades) / prevTrades) * 100);
-    } else if (recentTrades > 0) {
-      tradeGrowth = 100;
-    }
-
+    const growth = ({ recent, previous }: RecentCounts) => previous > 0
+      ? Math.round((recent - previous) / previous * 100)
+      : null;
     res.json({
-      totalUsers: userCount,
-      totalTrades: stats.total,
-      totalPnl: stats.totalPnl,
-      winRate: Math.round(winRate * 100) / 100,
-      activeBrokers: brokerStats,
-      aiInsights: aiCount,
-      userGrowth,
-      tradeGrowth,
+      totalUsers: users.total,
+      totalTrades: trades.total,
+      totalPnl: trades.totalPnl,
+      winRate: trades.total > 0 ? Math.round(trades.wins / trades.total * 10_000) / 100 : 0,
+      activeBrokers,
+      aiInsights,
+      userGrowth: growth(users),
+      tradeGrowth: growth(trades),
     });
   } catch (err: any) {
     console.error('Admin stats error:', err);
@@ -137,60 +115,48 @@ router.get('/stats', authenticate, requireRoles(['SUPER_ADMIN']), async (_req: A
 });
 
 // GET /api/admin/stats/charts
+const chartPeriods = {
+  daily: { unit: 'day', step: '1 day', points: 30 },
+  weekly: { unit: 'week', step: '1 week', points: 12 },
+  monthly: { unit: 'month', step: '1 month', points: 12 },
+} as const;
+
 router.get('/stats/charts', authenticate, requireRoles(['SUPER_ADMIN']), async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const period = (req.query.period as string) || 'daily';
-    let userSignups: any[];
-    let tradeVolume: any[];
-
-    if (period === 'weekly') {
-      userSignups = await prisma.$queryRaw<any[]>`
-        SELECT date_trunc('week', created_at)::date as date, COUNT(*)::int as count
-        FROM users
-        WHERE created_at >= NOW() - INTERVAL '12 weeks'
-        GROUP BY date_trunc('week', created_at)
-        ORDER BY date ASC
-      `;
-      tradeVolume = await prisma.$queryRaw<any[]>`
-        SELECT date_trunc('week', created_at)::date as date, COUNT(*)::int as count, COALESCE(SUM(net_pnl), 0)::float as pnl
-        FROM trades
-        WHERE created_at >= NOW() - INTERVAL '12 weeks'
-        GROUP BY date_trunc('week', created_at)
-        ORDER BY date ASC
-      `;
-    } else if (period === 'monthly') {
-      userSignups = await prisma.$queryRaw<any[]>`
-        SELECT date_trunc('month', created_at)::date as date, COUNT(*)::int as count
-        FROM users
-        WHERE created_at >= NOW() - INTERVAL '12 months'
-        GROUP BY date_trunc('month', created_at)
-        ORDER BY date ASC
-      `;
-      tradeVolume = await prisma.$queryRaw<any[]>`
-        SELECT date_trunc('month', created_at)::date as date, COUNT(*)::int as count, COALESCE(SUM(net_pnl), 0)::float as pnl
-        FROM trades
-        WHERE created_at >= NOW() - INTERVAL '12 months'
-        GROUP BY date_trunc('month', created_at)
-        ORDER BY date ASC
-      `;
-    } else {
-      userSignups = await prisma.$queryRaw<any[]>`
-        SELECT DATE(created_at) as date, COUNT(*)::int as count
-        FROM users
-        WHERE created_at >= NOW() - INTERVAL '30 days'
-        GROUP BY DATE(created_at)
-        ORDER BY date ASC
-      `;
-      tradeVolume = await prisma.$queryRaw<any[]>`
-        SELECT DATE(created_at) as date, COUNT(*)::int as count, COALESCE(SUM(net_pnl), 0)::float as pnl
-        FROM trades
-        WHERE created_at >= NOW() - INTERVAL '30 days'
-        GROUP BY DATE(created_at)
-        ORDER BY date ASC
-      `;
+    const period = req.query.period ?? 'daily';
+    if (typeof period !== 'string' || !Object.hasOwn(chartPeriods, period)) {
+      res.status(400).json({ error: 'Choose daily, weekly, or monthly.' });
+      return;
     }
+    const { unit, step, points } = chartPeriods[period as keyof typeof chartPeriods];
+    const buckets = await prisma.$queryRaw<Array<{ date: string; signups: number; trades: number; pnl: number }>>`
+      WITH periods AS (
+        SELECT ${unit}::text AS unit, ${step}::interval AS step,
+          date_trunc(${unit}::text, CURRENT_TIMESTAMP AT TIME ZONE 'UTC') AS last_bucket
+      ), bounds AS (
+        SELECT *, last_bucket - step * (${points}::int - 1) AS first_bucket FROM periods
+      ), signups AS (
+        SELECT date_trunc(bounds.unit, users.created_at) AS bucket, COUNT(*)::int AS count
+        FROM users CROSS JOIN bounds
+        WHERE users.created_at >= bounds.first_bucket AND users.created_at < bounds.last_bucket + bounds.step
+        GROUP BY 1
+      ), volume AS (
+        SELECT date_trunc(bounds.unit, trades.created_at) AS bucket, COUNT(*)::int AS count,
+          COALESCE(SUM(trades.net_pnl), 0)::float AS pnl
+        FROM trades CROSS JOIN bounds
+        WHERE trades.created_at >= bounds.first_bucket AND trades.created_at < bounds.last_bucket + bounds.step
+        GROUP BY 1
+      )
+      SELECT to_char(series.bucket, 'YYYY-MM-DD') AS date, COALESCE(signups.count, 0) AS signups,
+        COALESCE(volume.count, 0) AS trades, COALESCE(volume.pnl, 0) AS pnl
+      FROM bounds CROSS JOIN LATERAL generate_series(first_bucket, last_bucket, step) AS series(bucket)
+      LEFT JOIN signups USING (bucket) LEFT JOIN volume USING (bucket)
+      ORDER BY series.bucket`;
 
-    res.json({ userSignups, tradeVolume });
+    res.json({
+      userSignups: buckets.map(({ date, signups }) => ({ date, count: signups })),
+      tradeVolume: buckets.map(({ date, trades, pnl }) => ({ date, count: trades, pnl })),
+    });
   } catch (err: any) {
     console.error('Admin charts error:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -200,39 +166,31 @@ router.get('/stats/charts', authenticate, requireRoles(['SUPER_ADMIN']), async (
 // GET /api/admin/stats/activity
 router.get('/stats/activity', authenticate, requireRoles(['SUPER_ADMIN']), async (_req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const activity = await prisma.$queryRaw<any[]>`
+    const activity = await prisma.$queryRaw<Array<{
+      id: string; type: string; description: string; timestamp: Date; userId: string; userName: string | null;
+    }>>`
       (
-        SELECT 'signup' as type, full_name as description, created_at as timestamp, id as "userId"
+        SELECT id, 'signup' as type, 'Account created' as description, created_at as timestamp, id as "userId",
+          COALESCE(full_name, CASE WHEN NOT is_synthetic_email THEN email END) as "userName"
         FROM users
-        ORDER BY created_at DESC
+        WHERE created_at IS NOT NULL
+        ORDER BY created_at DESC, id DESC
         LIMIT 5
       )
       UNION ALL
       (
-        SELECT 'trade' as type, symbol || ' ' || status as description, created_at as timestamp, user_id as "userId"
-        FROM trades
-        ORDER BY created_at DESC
+        SELECT t.id, 'trade' as type, concat_ws(' ', t.symbol, t.status) as description,
+          t.created_at as timestamp, t.user_id as "userId",
+          COALESCE(u.full_name, CASE WHEN NOT u.is_synthetic_email THEN u.email END) as "userName"
+        FROM trades t JOIN users u ON u.id = t.user_id
+        WHERE t.created_at IS NOT NULL
+        ORDER BY t.created_at DESC, t.id DESC
         LIMIT 5
       )
-      ORDER BY timestamp DESC
+      ORDER BY timestamp DESC, id DESC
       LIMIT 10
     `;
-
-    const userIds = [...new Set(activity.map(a => a.userId).filter(Boolean))];
-    const users = userIds.length > 0
-      ? await prisma.user.findMany({
-          where: { id: { in: userIds } },
-          select: { id: true, fullName: true, email: true },
-        })
-      : [];
-    const userMap = new Map(users.map(u => [u.id, u]));
-
-    const enriched = activity.map(a => ({
-      ...a,
-      userName: userMap.get(a.userId)?.fullName || userMap.get(a.userId)?.email || null,
-    }));
-
-    res.json({ activity: enriched });
+    res.json({ activity });
   } catch (err: any) {
     console.error('Admin activity error:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -240,63 +198,56 @@ router.get('/stats/activity', authenticate, requireRoles(['SUPER_ADMIN']), async
 });
 
 // GET /api/admin/users/list
+const userSorts = {
+  created_at: Prisma.sql`u.created_at`,
+  createdAt: Prisma.sql`u.created_at`,
+  email: Prisma.sql`u.email`,
+  fullName: Prisma.sql`u.full_name`,
+  full_name: Prisma.sql`u.full_name`,
+  role: Prisma.sql`u.role`,
+  totalTrades: Prisma.sql`"totalTrades"`,
+  netPnl: Prisma.sql`"netPnl"`,
+};
+const adminUserFilters = z.object({
+  page: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(100_000)).optional(),
+  limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(100)).optional(),
+  search: z.string().trim().max(150).optional(),
+  role: z.enum(['ALL', 'USER', 'SUB_ADMIN', 'ADMIN', 'SUPER_ADMIN']).optional(),
+  sort: z.enum(['created_at', 'createdAt', 'email', 'fullName', 'full_name', 'role', 'totalTrades', 'netPnl']).optional(),
+  order: z.string().toLowerCase().pipe(z.enum(['asc', 'desc'])).optional(),
+});
+
 router.get('/users/list', authenticate, requireRoles(['SUPER_ADMIN']), async (req: AuthRequest, res: Response): Promise<void> => {
+  const query = adminUserFilters.safeParse(req.query);
+  if (!query.success) {
+    res.status(400).json({ error: 'Enter valid user filters.' });
+    return;
+  }
   try {
-    const page = Math.max(1, parseInt(req.query.page as string) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 10));
-    const search = req.query.search as string || '';
-    const roleFilter = req.query.role as string || '';
-    const sort = (req.query.sort as string) || 'created_at';
-    const order = ((req.query.order as string) || 'desc').toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+    const { page = 1, limit = 10, search, role, sort = 'createdAt', order = 'desc' } = query.data;
     const offset = (page - 1) * limit;
-
-    const allowedSorts: Record<string, string> = {
-      created_at: 'u.created_at',
-      createdAt: 'u.created_at',
-      email: 'u.email',
-      fullName: 'u.full_name',
-      full_name: 'u.full_name',
-      role: 'u.role',
-      totalTrades: '"totalTrades"',
-      netPnl: '"netPnl"',
-    };
-    const sortColumn = allowedSorts[sort] || 'u.created_at';
-
-    let whereClause = 'WHERE 1=1';
-    const params: any[] = [];
-    let paramIndex = 1;
-
-    if (search) {
-      whereClause += ` AND (u.full_name ILIKE $${paramIndex} OR u.email ILIKE $${paramIndex})`;
-      params.push(`%${search}%`);
-      paramIndex++;
-    }
-    if (roleFilter) {
-      whereClause += ` AND u.role = $${paramIndex}`;
-      params.push(roleFilter);
-      paramIndex++;
-    }
-
-    const countResult = await prisma.$queryRawUnsafe<any[]>(
-      `SELECT COUNT(DISTINCT u.id)::int as total FROM users u ${whereClause}`,
-      ...params
-    );
-    const total = countResult[0]?.total || 0;
-
-    const users = await prisma.$queryRawUnsafe<any[]>(
-      `SELECT
-        u.id, u.email, u.full_name as "fullName", u.phone_number as "phoneNumber", u.role, u.created_at as "createdAt",
-        COUNT(t.id)::int as "totalTrades",
-        COALESCE(SUM(t.net_pnl), 0)::float as "netPnl"
-      FROM users u
-      LEFT JOIN trades t ON t.user_id = u.id
-      ${whereClause}
-      GROUP BY u.id
-      ORDER BY ${sortColumn} ${order}
-      LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
-      ...params, limit, offset
-    );
-
+    const match = '%' + search + '%';
+    const where = Prisma.sql`WHERE TRUE
+      ${search ? Prisma.sql`AND (u.full_name ILIKE ${match} OR u.email ILIKE ${match})` : Prisma.empty}
+      ${role && role !== 'ALL' ? Prisma.sql`AND u.role = ${role}` : Prisma.empty}`;
+    const direction = order === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
+    const ordered = Prisma.sql`ORDER BY ${userSorts[sort]} ${direction} NULLS LAST, u.id ASC`;
+    const paginate = Prisma.sql`LIMIT ${limit} OFFSET ${offset}`;
+    const usesTradeTotals = sort === 'totalTrades' || sort === 'netPnl';
+    const source = usesTradeTotals ? Prisma.sql`users u`
+      : Prisma.sql`(SELECT u.id, u.email, u.full_name, u.phone_number, u.role, u.created_at
+          FROM users u ${where} ${ordered} ${paginate}) u`;
+    const [users, [{ total }]] = await Promise.all([
+      prisma.$queryRaw`
+        SELECT u.id, u.email, u.full_name AS "fullName", u.phone_number AS "phoneNumber",
+          u.role, u.created_at AS "createdAt", COUNT(t.id)::int AS "totalTrades",
+          COALESCE(SUM(t.net_pnl), 0)::float AS "netPnl"
+        FROM ${source} LEFT JOIN trades t ON t.user_id = u.id
+        ${usesTradeTotals ? where : Prisma.empty}
+        GROUP BY u.id, u.email, u.full_name, u.phone_number, u.role, u.created_at
+        ${ordered} ${usesTradeTotals ? paginate : Prisma.empty}`,
+      prisma.$queryRaw<Array<{ total: number }>>`SELECT COUNT(*)::int AS total FROM users u ${where}`,
+    ]);
     res.json({ users, total, page, limit });
   } catch (err: any) {
     console.error('Admin users list error:', err);
@@ -361,181 +312,155 @@ router.get('/users/:id/detail', authenticate, requireRoles(['SUPER_ADMIN']), asy
 
 // DELETE /api/admin/users/:id
 router.delete('/users/:id', authenticate, requireRoles(['SUPER_ADMIN']), async (req: AuthRequest, res: Response): Promise<void> => {
+  const id = z.uuid().safeParse(req.params.id);
+  if (!id.success || id.data === req.userId) {
+    res.status(400).json({ error: id.success ? 'Cannot delete yourself.' : 'Invalid user ID.' });
+    return;
+  }
   try {
-    if (req.params.id === req.userId) {
-      res.status(400).json({ error: 'Cannot delete yourself' });
-      return;
-    }
-
-    const target = await prisma.user.findUnique({ where: { id: req.params.id as string } });
-    if (!target) {
-      res.status(404).json({ error: 'User not found' });
-      return;
-    }
-    if (target.role === 'SUPER_ADMIN') {
-      res.status(403).json({ error: 'Cannot delete a Super Admin' });
-      return;
-    }
-
-    await prisma.auditLog.create({
-      data: {
-        adminId: req.userId!,
-        action: 'DELETE_USER',
-        targetType: 'user',
-        targetId: req.params.id as string,
-        details: JSON.stringify({ email: target.email, fullName: target.fullName }),
-      }
+    const result = await prisma.$transaction(async (tx) => {
+      // Lock the account before checking ownership so a concurrent organization cannot claim it.
+      const [target] = await tx.$queryRaw<Array<{ role: string; email: string; fullName: string | null }>>`
+        SELECT role, email, full_name AS "fullName" FROM users WHERE id = ${id.data}::uuid FOR UPDATE`;
+      if (!target) return { status: 404, data: { error: 'User not found.' } };
+      if (target.role === 'SUPER_ADMIN') return { status: 403, data: { error: 'Cannot delete a Super Admin.' } };
+      const organization = await tx.organization.findFirst({ where: { ownerId: id.data }, select: { id: true } });
+      if (organization) return { status: 409, data: { error: 'This account still owns an organization.' } };
+      await tx.user.delete({ where: { id: id.data } });
+      await tx.auditLog.create({
+        data: {
+          adminId: req.userId!, action: 'DELETE_USER', targetType: 'user', targetId: id.data,
+          details: JSON.stringify({ email: target.email, fullName: target.fullName }),
+        },
+      });
+      return { status: 200, data: { success: true } };
     });
-
-    await prisma.user.delete({ where: { id: req.params.id as string } });
-
-    res.json({ success: true });
+    res.status(result.status).json(result.data);
   } catch (err: any) {
+    if (err?.code === 'P2003') {
+      res.status(409).json({ error: 'This account still has linked records.' });
+      return;
+    }
     console.error('Admin delete user error:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// GET /api/admin/trades/by-user - Groups trades on the basis of user
+const optionalTradeDate = z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional();
+const optionalTradePnl = z.string().trim().refine((value) => value !== '' && Number.isFinite(Number(value))).transform(Number).optional();
+const adminTradeFilters = z.object({
+  page: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(100_000)).optional(),
+  limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(100)).optional(),
+  userId: z.union([z.literal('ALL'), z.uuid()]).optional(),
+  market: z.string().max(50).optional(),
+  instrumentType: z.string().max(50).optional(),
+  symbol: z.string().trim().max(100).optional(),
+  status: z.string().max(50).optional(),
+  search: z.string().trim().max(150).optional(),
+  startDate: optionalTradeDate,
+  endDate: optionalTradeDate,
+  minPnl: optionalTradePnl,
+  maxPnl: optionalTradePnl,
+}).refine((value) => value.minPnl === undefined || value.maxPnl === undefined || value.minPnl <= value.maxPnl);
+
+function tradeWhere(filters: z.infer<typeof adminTradeFilters>): Prisma.TradeWhereInput {
+  const { startDate, endDate, minPnl, maxPnl, search, symbol, userId, market, instrumentType, status } = filters;
+  const end = endDate && new Date(endDate);
+  const endDay = endDate?.length === 10;
+  if (end && endDay) end.setUTCDate(end.getUTCDate() + 1);
+  return {
+    ...(userId && userId !== 'ALL' && { userId }),
+    ...(market && market !== 'ALL' && { market }),
+    ...(instrumentType && instrumentType !== 'ALL' && { instrumentType }),
+    ...(status && status !== 'ALL' && { status }),
+    ...(symbol && { symbol: { contains: symbol, mode: 'insensitive' } }),
+    ...((startDate || end) && {
+      date: { ...(startDate && { gte: new Date(startDate) }), ...(end && (endDay ? { lt: end } : { lte: end })) },
+    }),
+    ...((minPnl !== undefined || maxPnl !== undefined) && { netPnl: { gte: minPnl, lte: maxPnl } }),
+    ...(search && { OR: [
+      { symbol: { contains: search, mode: 'insensitive' } },
+      { user: { fullName: { contains: search, mode: 'insensitive' } } },
+      { user: { email: { contains: search, mode: 'insensitive' } } },
+    ] }),
+  };
+}
+
+const tradeOrder = [{ date: 'desc' }, { id: 'desc' }] satisfies Prisma.TradeOrderByWithRelationInput[];
+const tradeUser = { select: { id: true, email: true, fullName: true, role: true } } as const;
+
+async function tradeSummary(where: Prisma.TradeWhereInput) {
+  const [totals, wins] = await Promise.all([
+    prisma.trade.aggregate({ where, _count: { id: true }, _sum: { netPnl: true }, _avg: { netPnl: true } }),
+    prisma.trade.count({ where: { AND: [where, { status: 'WIN' }] } }),
+  ]);
+  const totalTrades = totals._count.id;
+  return {
+    totalTrades,
+    winRate: totalTrades ? Math.round(wins / totalTrades * 10_000) / 100 : 0,
+    avgPnl: Number(totals._avg.netPnl ?? 0),
+    totalPnl: Number(totals._sum.netPnl ?? 0),
+  };
+}
+
+// GET /api/admin/trades/by-user — Paginated trader aggregates and recent trade previews
 router.get('/trades/by-user', authenticate, requireRoles(['SUPER_ADMIN']), async (req: AuthRequest, res: Response): Promise<void> => {
+  const filters = adminTradeFilters.safeParse(req.query);
+  if (!filters.success) {
+    res.status(400).json({ error: 'Enter valid trade filters.' });
+    return;
+  }
+  const page = filters.data.page ?? 1;
+  const limit = Math.min(filters.data.limit ?? 10, 50);
+  const where = tradeWhere(filters.data);
   try {
-    const page = Math.max(1, parseInt(req.query.page as string) || 1);
-    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string) || 10)); // users per page
-    const skip = (page - 1) * limit;
-
-    const where: any = {};
-    const isValidUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-
-    if (req.query.userId && req.query.userId !== 'ALL' && isValidUuid(req.query.userId as string)) {
-      where.userId = req.query.userId as string;
-    }
-    if (req.query.market && req.query.market !== 'ALL') where.market = req.query.market as string;
-    if (req.query.instrumentType && req.query.instrumentType !== 'ALL') where.instrumentType = req.query.instrumentType as string;
-    if (req.query.status && req.query.status !== 'ALL') where.status = req.query.status as string;
-
-    if (req.query.startDate || req.query.endDate) {
-      where.date = {};
-      if (req.query.startDate) where.date.gte = new Date(req.query.startDate as string);
-      if (req.query.endDate) where.date.lte = new Date(req.query.endDate as string);
-    }
-
-    if (req.query.minPnl || req.query.maxPnl) {
-      where.netPnl = {};
-      if (req.query.minPnl) where.netPnl.gte = parseFloat(req.query.minPnl as string);
-      if (req.query.maxPnl) where.netPnl.lte = parseFloat(req.query.maxPnl as string);
-    }
-
-    if (req.query.search) {
-      const searchStr = (req.query.search as string).trim();
-      if (searchStr) {
-        where.OR = [
-          { symbol: { contains: searchStr, mode: 'insensitive' } },
-          { user: { fullName: { contains: searchStr, mode: 'insensitive' } } },
-          { user: { email: { contains: searchStr, mode: 'insensitive' } } },
-        ];
-      }
-    }
-
-    // 1. Group trades by userId to identify traders matching the criteria
-    const userGroupsAgg = await prisma.trade.groupBy({
-      by: ['userId'],
-      where,
-      _count: { id: true },
-      _sum: { netPnl: true },
-      orderBy: { _count: { id: 'desc' } },
-    });
-
-    const totalUsers = userGroupsAgg.length;
-    const paginatedGroups = userGroupsAgg.slice(skip, skip + limit);
-    const targetUserIds = paginatedGroups.map(g => g.userId);
-
-    // 2. Fetch User profiles for these target users
-    const users = targetUserIds.length > 0 ? await prisma.user.findMany({
-      where: { id: { in: targetUserIds } },
-      select: {
-        id: true,
-        email: true,
-        fullName: true,
-        role: true,
-        createdAt: true,
-      },
-    }) : [];
-    const userMap = new Map(users.map(u => [u.id, u]));
-
-    // 3. Fetch recent trades for these target users
-    const trades = targetUserIds.length > 0 ? await prisma.trade.findMany({
-      where: {
-        ...where,
-        userId: { in: targetUserIds },
-      },
-      include: {
-        user: { select: { id: true, email: true, fullName: true, role: true } },
-      },
-      orderBy: { date: 'desc' },
-      take: 200,
-    }) : [];
-
-    // Map trades to userId
-    const tradesByUser: Record<string, typeof trades> = {};
-    for (const t of trades) {
-      if (!tradesByUser[t.userId]) tradesByUser[t.userId] = [];
-      tradesByUser[t.userId].push(t);
-    }
-
-    const userGroups = paginatedGroups.map(g => {
-      const u = userMap.get(g.userId);
-      const userTrades = tradesByUser[g.userId] || [];
-      const winCount = userTrades.filter(t => t.status === 'WIN' || Number(t.netPnl ?? t.pnl ?? 0) > 0).length;
-      const lossCount = userTrades.filter(t => t.status === 'LOSS' || Number(t.netPnl ?? t.pnl ?? 0) < 0).length;
-      const totalCount = g._count.id;
-      const winRate = (winCount + lossCount) > 0 ? Math.round((winCount / (winCount + lossCount)) * 1000) / 10 : 0;
-
-      return {
-        user: {
-          id: g.userId,
-          email: u?.email || 'Unknown',
-          fullName: u?.fullName || 'Anonymous Trader',
-          role: u?.role || 'USER',
-          createdAt: u?.createdAt,
+    const [groups, totalUsers, summary] = await Promise.all([
+      prisma.trade.groupBy({
+        by: ['userId'], where,
+        _count: { id: true }, _sum: { netPnl: true }, _max: { date: true },
+        orderBy: [{ _count: { id: 'desc' } }, { userId: 'asc' }],
+        skip: (page - 1) * limit, take: limit,
+      }),
+      prisma.user.count({ where: { trades: { some: where } } }),
+      tradeSummary(where),
+    ]);
+    const ids = groups.map((group) => group.userId);
+    const [users, outcomes] = ids.length ? await Promise.all([
+      prisma.user.findMany({
+        where: { id: { in: ids } },
+        select: {
+          ...tradeUser.select, createdAt: true,
+          trades: { where, orderBy: tradeOrder, take: 20, include: { user: tradeUser } },
         },
+      }),
+      prisma.trade.groupBy({
+        by: ['userId', 'status'],
+        where: { AND: [where, { userId: { in: ids }, status: { in: ['WIN', 'LOSS'] } }] },
+        _count: { id: true },
+      }),
+    ]) : [[], []];
+    const usersById = new Map(users.map((user) => [user.id, user]));
+    const counts = new Map(outcomes.map((outcome) => [outcome.userId + ':' + outcome.status, outcome._count.id]));
+    const userGroups = groups.flatMap((group) => {
+      const user = usersById.get(group.userId);
+      if (!user) return [];
+      const { trades, ...profile } = user;
+      const winCount = counts.get(group.userId + ':WIN') ?? 0;
+      const lossCount = counts.get(group.userId + ':LOSS') ?? 0;
+      const closed = winCount + lossCount;
+      return [{
+        user: { ...profile, fullName: profile.fullName ?? 'Unnamed trader' },
         stats: {
-          totalTrades: totalCount,
-          winCount,
-          lossCount,
-          winRate,
-          totalPnl: Number(g._sum.netPnl || 0),
-          lastTradeDate: userTrades[0]?.date || null,
+          totalTrades: group._count.id, winCount, lossCount,
+          winRate: closed ? Math.round(winCount / closed * 1_000) / 10 : 0,
+          totalPnl: Number(group._sum.netPnl ?? 0),
+          lastTradeDate: group._max.date,
         },
-        trades: userTrades,
-      };
+        trades,
+      }];
     });
-
-    // Overall platform statistics with the active filters
-    const aggResult = await prisma.trade.aggregate({
-      where,
-      _count: { id: true },
-      _sum: { netPnl: true },
-      _avg: { netPnl: true },
-    });
-    const totalFilteredTrades = aggResult._count.id || 0;
-    const winCount = await prisma.trade.count({ where: { ...where, status: 'WIN' } });
-    const winRate = totalFilteredTrades > 0 ? Math.round((winCount / totalFilteredTrades) * 10000) / 100 : 0;
-
-    res.json({
-      userGroups,
-      totalUsers,
-      page,
-      limit,
-      totalPages: Math.ceil(totalUsers / limit),
-      stats: {
-        totalUsers,
-        totalTrades: totalFilteredTrades,
-        winRate,
-        avgPnl: aggResult._avg.netPnl ? Number(aggResult._avg.netPnl) : 0,
-        totalPnl: aggResult._sum.netPnl ? Number(aggResult._sum.netPnl) : 0,
-      },
-    });
-  } catch (err: any) {
+    res.json({ userGroups, totalUsers, page, limit, totalPages: Math.ceil(totalUsers / limit), stats: { totalUsers, ...summary } });
+  } catch (err: unknown) {
     console.error('Admin trades by user error:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -543,79 +468,24 @@ router.get('/trades/by-user', authenticate, requireRoles(['SUPER_ADMIN']), async
 
 // GET /api/admin/trades
 router.get('/trades', authenticate, requireRoles(['SUPER_ADMIN']), async (req: AuthRequest, res: Response): Promise<void> => {
+  const filters = adminTradeFilters.safeParse(req.query);
+  if (!filters.success) {
+    res.status(400).json({ error: 'Enter valid trade filters.' });
+    return;
+  }
+  const page = filters.data.page ?? 1;
+  const limit = filters.data.limit ?? 20;
+  const where = tradeWhere(filters.data);
   try {
-    const page = Math.max(1, parseInt(req.query.page as string) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20));
-    const skip = (page - 1) * limit;
-
-    const where: any = {};
-    const isValidUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-
-    if (req.query.userId && req.query.userId !== 'ALL' && isValidUuid(req.query.userId as string)) {
-      where.userId = req.query.userId as string;
-    }
-    if (req.query.market && req.query.market !== 'ALL') where.market = req.query.market as string;
-    if (req.query.instrumentType && req.query.instrumentType !== 'ALL') where.instrumentType = req.query.instrumentType as string;
-    if (req.query.symbol) where.symbol = { contains: req.query.symbol as string, mode: 'insensitive' };
-    if (req.query.status && req.query.status !== 'ALL') where.status = req.query.status as string;
-
-    if (req.query.startDate || req.query.endDate) {
-      where.date = {};
-      if (req.query.startDate) where.date.gte = new Date(req.query.startDate as string);
-      if (req.query.endDate) where.date.lte = new Date(req.query.endDate as string);
-    }
-
-    if (req.query.minPnl || req.query.maxPnl) {
-      where.netPnl = {};
-      if (req.query.minPnl) where.netPnl.gte = parseFloat(req.query.minPnl as string);
-      if (req.query.maxPnl) where.netPnl.lte = parseFloat(req.query.maxPnl as string);
-    }
-
-    if (req.query.search) {
-      const searchStr = (req.query.search as string).trim();
-      if (searchStr) {
-        where.OR = [
-          { symbol: { contains: searchStr, mode: 'insensitive' } },
-          { user: { fullName: { contains: searchStr, mode: 'insensitive' } } },
-          { user: { email: { contains: searchStr, mode: 'insensitive' } } },
-        ];
-      }
-    }
-
-    const [trades, total] = await Promise.all([
+    const [trades, stats] = await Promise.all([
       prisma.trade.findMany({
-        where,
-        include: { user: { select: { id: true, email: true, fullName: true, role: true } } },
-        orderBy: { date: 'desc' },
-        skip,
-        take: limit,
+        where, include: { user: tradeUser }, orderBy: tradeOrder,
+        skip: (page - 1) * limit, take: limit,
       }),
-      prisma.trade.count({ where }),
+      tradeSummary(where),
     ]);
-
-    const aggResult = await prisma.trade.aggregate({
-      where,
-      _count: { id: true },
-      _sum: { netPnl: true },
-      _avg: { netPnl: true },
-    });
-    const winCount = await prisma.trade.count({ where: { ...where, status: 'WIN' } });
-    const totalFiltered = aggResult._count.id || 0;
-    const winRate = totalFiltered > 0 ? Math.round((winCount / totalFiltered) * 10000) / 100 : 0;
-
-    res.json({
-      trades,
-      total,
-      page,
-      limit,
-      stats: {
-        totalTrades: totalFiltered,
-        winRate,
-        avgPnl: aggResult._avg.netPnl ? Number(aggResult._avg.netPnl) : 0,
-        totalPnl: aggResult._sum.netPnl ? Number(aggResult._sum.netPnl) : 0,
-      },
-    });
-  } catch (err: any) {
+    res.json({ trades, total: stats.totalTrades, page, limit, stats });
+  } catch (err: unknown) {
     console.error('Admin trades error:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -1493,23 +1363,42 @@ router.get('/affiliates/referrals', authenticate, requireRoles(['SUPER_ADMIN']),
 // Super-Admin Organization Control Plane
 // ═══════════════════════════════════════════════════════════════════════════════
 
+const organizationIdSchema = z.uuid();
+const organizationStatusSchema = z.enum(['TRIAL', 'ACTIVE', 'SUSPENDED']);
+const quotaSchema = z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
+  .pipe(z.number().int().min(0).max(2_147_483_647));
+const storageLimitSchema = z.union([z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).transform(String), z.string()])
+  .pipe(z.string().regex(/^\d{1,19}$/))
+  .transform(BigInt)
+  .refine((value) => value <= 9_223_372_036_854_775_807n);
+const organizationControlsSchema = z.strictObject({
+  status: organizationStatusSchema.optional(),
+  seatLimit: quotaSchema.optional(),
+  staffLimit: quotaSchema.optional(),
+  storageLimitBytes: storageLimitSchema.optional(),
+  aiCreditsLimit: quotaSchema.optional(),
+  trialEndsAt: z.union([z.iso.date(), z.iso.datetime({ offset: true })]).transform((value) => new Date(value)).nullable().optional(),
+}).refine((value) => Object.keys(value).length > 0);
+
 // GET /api/admin/organizations — List all training organizations with seat, R2, AI & billing summary
 router.get('/organizations', authenticate, requireRoles(['SUPER_ADMIN', 'ADMIN']), async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const page = Number(req.query.page ?? 1);
     const pageSize = Number(req.query.pageSize ?? 25);
     const search = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const status = organizationStatusSchema.optional().safeParse(req.query.status);
     if (!Number.isInteger(page) || page < 1 || page > 100_000 ||
         !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100 || search.length > 100 ||
-        (req.query.q !== undefined && typeof req.query.q !== 'string')) {
+        !status.success || (req.query.q !== undefined && typeof req.query.q !== 'string')) {
       res.status(400).json({ error: 'Invalid organization filters.' });
       return;
     }
 
     const contains = { contains: search, mode: 'insensitive' as const };
-    const where = search
-      ? { OR: [{ name: contains }, { orgCode: contains }, { owner: { email: contains } }] }
-      : {};
+    const where = {
+      ...(status.data && { status: status.data }),
+      ...(search && { OR: [{ name: contains }, { orgCode: contains }, { owner: { email: contains } }] }),
+    };
     const [orgs, total] = await Promise.all([
       prisma.organization.findMany({
         where,
@@ -1581,8 +1470,13 @@ router.get('/organizations', authenticate, requireRoles(['SUPER_ADMIN', 'ADMIN']
 
 // GET /api/admin/organizations/:id — Organization deep inspection (no raw broker secrets)
 router.get('/organizations/:id', authenticate, requireRoles(['SUPER_ADMIN', 'ADMIN']), async (req: AuthRequest, res: Response): Promise<void> => {
+  const id = organizationIdSchema.safeParse(req.params.id);
+  if (!id.success) {
+    res.status(400).json({ error: 'Invalid organization ID.' });
+    return;
+  }
   try {
-    const orgId = String(req.params.id);
+    const orgId = id.data;
     const [org, batches, subscriptions, payments] = await Promise.all([
       prisma.organization.findUnique({
         where: { id: orgId },
@@ -1657,38 +1551,18 @@ router.get('/organizations/:id', authenticate, requireRoles(['SUPER_ADMIN', 'ADM
 
 // PATCH /api/admin/organizations/:id/controls — Suspend/activate org or override quotas (SUPER_ADMIN)
 router.patch('/organizations/:id/controls', authenticate, requireRoles(['SUPER_ADMIN']), async (req: AuthRequest, res: Response): Promise<void> => {
+  const id = organizationIdSchema.safeParse(req.params.id);
+  const controls = organizationControlsSchema.safeParse(req.body);
+  if (!id.success || !controls.success) {
+    res.status(400).json({ error: 'Enter a valid status or quota before saving.' });
+    return;
+  }
+  const orgId = id.data;
   try {
-    const orgId = String(req.params.id);
-    const { status, seatLimit, staffLimit, storageLimitBytes, aiCreditsLimit, trialEndsAt } = req.body;
-
-    const existing = await prisma.organization.findUnique({ where: { id: orgId } });
-    if (!existing) {
-      res.status(404).json({ error: 'Organization not found' });
-      return;
-    }
-
-    const updateData: any = { updatedAt: new Date() };
-    if (status && ['TRIAL', 'ACTIVE', 'SUSPENDED'].includes(status)) updateData.status = status;
-    if (seatLimit !== undefined && Number.isInteger(Number(seatLimit)) && Number(seatLimit) >= 0) {
-      updateData.seatLimit = Number(seatLimit);
-    }
-    if (staffLimit !== undefined && Number.isInteger(Number(staffLimit)) && Number(staffLimit) >= 0) {
-      updateData.staffLimit = Number(staffLimit);
-    }
-    if (storageLimitBytes !== undefined && BigInt(storageLimitBytes) >= BigInt(0)) {
-      updateData.storageLimitBytes = BigInt(storageLimitBytes);
-    }
-    if (aiCreditsLimit !== undefined && Number.isInteger(Number(aiCreditsLimit)) && Number(aiCreditsLimit) >= 0) {
-      updateData.aiCreditsLimit = Number(aiCreditsLimit);
-    }
-    if (trialEndsAt !== undefined) {
-      updateData.trialEndsAt = trialEndsAt ? new Date(trialEndsAt) : null;
-    }
-
     const updated = await prisma.$transaction(async (tx) => {
       const org = await tx.organization.update({
         where: { id: orgId },
-        data: updateData,
+        data: { ...controls.data, updatedAt: new Date() },
       });
 
       await tx.auditLog.create({
@@ -1702,6 +1576,8 @@ router.patch('/organizations/:id/controls', authenticate, requireRoles(['SUPER_A
             seatLimit: org.seatLimit,
             staffLimit: org.staffLimit,
             aiCreditsLimit: org.aiCreditsLimit,
+            storageLimitBytes: org.storageLimitBytes.toString(),
+            trialEndsAt: org.trialEndsAt,
           }),
         },
       });
@@ -1717,6 +1593,10 @@ router.patch('/organizations/:id/controls', authenticate, requireRoles(['SUPER_A
       },
     });
   } catch (err: any) {
+    if (err?.code === 'P2025') {
+      res.status(404).json({ error: 'Organization not found.' });
+      return;
+    }
     console.error('Admin org controls error:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
