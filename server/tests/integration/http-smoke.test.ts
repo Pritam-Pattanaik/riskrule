@@ -88,6 +88,38 @@ test('Admin can load a bounded organization page while revenue requires Super Ad
   assert.equal((await fetch(`${baseUrl}/admin/revenue/summary`, { headers })).status, 403);
 });
 
+test('Super Admin can load organization payment history before the seat top-up migration', async (t) => {
+  stubPrisma(t, prisma.user, 'findUnique', async () => ({
+    id: userId, tokenVersion: 1, role: 'SUPER_ADMIN', plan: 'FREE', mustChangePassword: false, orgMemberships: [],
+  }));
+  stubPrisma(t, prisma.organization, 'findUnique', async () => ({
+    id: orgId, name: 'Fixture Academy', storageUsedBytes: 0n, storageLimitBytes: 1024n, members: [],
+  }));
+  stubPrisma(t, prisma.batch, 'findMany', async () => []);
+  stubPrisma(t, prisma.orgSubscription, 'findMany', async () => []);
+  const legacyPayment = {
+    id: 'fixture-payment', organizationId: orgId, paidByUserId: userId, razorpayPaymentId: 'pay_fixture',
+    razorpayOrderId: 'order_fixture', razorpaySignature: 'fixture-signature', amount: 129900, currency: 'INR',
+    planType: 'ORG_TRIAL', billingCycle: 'monthly', seatCount: 5, paymentKind: 'PLAN', status: 'captured',
+    createdAt: '2026-12-03T00:00:00.000Z',
+  };
+  stubPrisma(t, prisma.orgPayment, 'findMany', async ({ select }: { select?: Record<string, boolean> }) => {
+    assert(select, 'Selecting all payment fields requires the seat top-up migration');
+    return [Object.fromEntries(Object.entries(select).filter(([, selected]) => selected).map(([field]) => {
+      assert(Object.hasOwn(legacyPayment, field), `Legacy payment table is missing ${field}`);
+      return [field, legacyPayment[field as keyof typeof legacyPayment]];
+    }))];
+  });
+  const headers = { authorization: `Bearer ${signAccessToken({ id: userId, tokenVersion: 1 })}` };
+  const response = await fetch(`${baseUrl}/admin/organizations/${orgId}`, { headers });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.organization.storageLimitBytes, '1024');
+  assert.equal(body.payments[0].amount, 1299);
+  assert.equal(body.payments[0].razorpayPaymentId, 'pay_fixture');
+  assert.equal(Object.hasOwn(body.payments[0], 'razorpaySignature'), false);
+});
+
 test('student feedback is scoped to an owned trade in the active academy', async (t) => {
   stubPrisma(t, prisma.user, 'findUnique', async () => ({
     id: userId, tokenVersion: 1, role: 'USER', plan: 'FREE', mustChangePassword: false, orgMemberships: [{ id: 'member' }],

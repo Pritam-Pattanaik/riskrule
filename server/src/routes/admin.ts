@@ -1606,6 +1606,22 @@ router.get('/organizations/:id', authenticate, requireRoles(['SUPER_ADMIN', 'ADM
         where: { organizationId: orgId },
         orderBy: { createdAt: 'desc' },
         take: 25,
+        // Keep payment history independent of the seat top-up settlement fields.
+        select: {
+          id: true,
+          organizationId: true,
+          paidByUserId: true,
+          razorpayPaymentId: true,
+          razorpayOrderId: true,
+          amount: true,
+          currency: true,
+          planType: true,
+          billingCycle: true,
+          seatCount: true,
+          paymentKind: true,
+          status: true,
+          createdAt: true,
+        },
       }),
     ]);
 
