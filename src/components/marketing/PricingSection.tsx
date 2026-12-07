@@ -7,6 +7,10 @@ import { useRazorpayCheckout } from '../../hooks/useRazorpayCheckout';
 import { formatNumber } from '../../utils/currency';
 import { toast } from 'sonner';
 import { Section, btnPrimary, btnSecondary, journalSignupLabel, textLink } from './MarketingBits';
+import { canUpgradeToPlan, getRetailPlan, normalizePlanId } from '../../lib/planPricing';
+
+const proSpec = getRetailPlan('PRO');
+const eliteSpec = getRetailPlan('ELITE');
 
 const billingOptions = [
   { label: 'Monthly', cycle: 'monthly', period: 'for monthly access' },
@@ -28,7 +32,7 @@ const plans = [
   },
   {
     name: 'PRO',
-    prices: { monthly: 1499, annualMonthlyRate: 1199 },
+    prices: { monthly: proSpec.monthlyPrice, annualMonthlyRate: proSpec.annualMonthlyRate },
     desc: 'Run a longer debrief with Lunar AI.',
     cta: 'Choose PRO',
     features: [
@@ -38,7 +42,7 @@ const plans = [
   },
   {
     name: 'ELITE',
-    prices: { monthly: 3999, annualMonthlyRate: 3199 },
+    prices: { monthly: eliteSpec.monthlyPrice, annualMonthlyRate: eliteSpec.annualMonthlyRate },
     desc: 'Ask more questions as you work through each session.',
     cta: 'Choose ELITE',
     features: [
@@ -74,6 +78,10 @@ export default function PricingSection({ showCompareLink = true }: { showCompare
   const handlePlanCTA = (planName: PlanName) => {
     if (planName === 'Starter' || !user) {
       navigate('/signup');
+      return;
+    }
+    if (!canUpgradeToPlan(user.plan, planName)) {
+      navigate('/app/settings?tab=billing');
       return;
     }
     if (isCheckoutLoading) return;
@@ -192,7 +200,13 @@ export default function PricingSection({ showCompareLink = true }: { showCompare
                 className={cn('mt-6 w-full disabled:opacity-60', dark ? btnPrimary : btnSecondary)}
               >
                 {busy && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
-                {busy ? 'Complete checkout' : plan.cta}
+                {busy
+                  ? 'Complete checkout'
+                  : user && plan.name !== 'Starter' && !canUpgradeToPlan(user.plan, plan.name)
+                  ? normalizePlanId(user.plan) === plan.name
+                    ? 'Current plan (Manage)'
+                    : 'Included in ELITE'
+                  : plan.cta}
               </button>
             </article>
           );

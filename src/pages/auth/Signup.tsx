@@ -74,7 +74,7 @@ export default function Signup() {
     }
 
     localStorage.removeItem('riskrule_ref');
-    navigate('/app', { replace: true });
+    navigate('/app/affiliate', { replace: true });
   }
 
   return (

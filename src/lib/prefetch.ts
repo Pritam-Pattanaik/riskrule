@@ -9,12 +9,13 @@ const prefetchedRoutes = new Set<string>();
  * into local memory to guarantee 0ms instant route switching.
  */
 export function prefetchRoute(path: string) {
+  const cleanPath = path.split('?')[0];
   // Prevent excessive duplicate invocations during a single session
-  if (prefetchedRoutes.has(path)) return;
-  prefetchedRoutes.add(path);
+  if (prefetchedRoutes.has(cleanPath)) return;
+  prefetchedRoutes.add(cleanPath);
 
   try {
-    switch (path) {
+    switch (cleanPath) {
       case '/app':
       case '/app/': {
         import('../pages/Dashboard');

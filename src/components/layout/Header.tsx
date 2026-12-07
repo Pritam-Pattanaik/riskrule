@@ -1,7 +1,8 @@
 import React, { useState, useCallback } from 'react';
 import { useLocation, Link } from 'react-router-dom';
-import { Bell, RefreshCw, ChevronRight, Menu, Search } from 'lucide-react';
+import { Bell, RefreshCw, ChevronRight, Menu, Search, Crown } from 'lucide-react';
 import { useUIStore } from '../../stores/uiStore';
+import { useAuthStore } from '../../stores/authStore';
 import { useBrokerStore } from '../../stores/brokerStore';
 import { useTradeStore } from '../../stores/tradeStore';
 import { cn } from '../../lib/cn';
@@ -22,6 +23,7 @@ function relativeTime(date: Date): string {
 export default function Header({ onSearch, showNotifications = false }: { onSearch?: () => void; showNotifications?: boolean }) {
   const location = useLocation();
   const { setSidebarOpen } = useUIStore();
+  const { profile, organization } = useAuthStore();
   const connections = useBrokerStore(state => state.connections);
   const syncConnection = useBrokerStore(state => state.syncConnection);
   const fetchTrades = useTradeStore(s => s.fetchTrades);
@@ -76,8 +78,17 @@ export default function Header({ onSearch, showNotifications = false }: { onSear
           </nav>
         </div>
 
-        {/* Right — search and sync status */}
+        {/* Right — search, upgrade CTA, and sync status */}
         <div className="flex items-center gap-2 shrink-0 ml-auto">
+          {!organization && profile?.role !== 'SUPER_ADMIN' && profile?.plan !== 'ELITE' && (
+            <Link
+              to="/app/settings?tab=billing"
+              className="hidden sm:inline-flex h-8 items-center gap-1.5 rounded-lg border border-accent/30 bg-accent/10 px-2.5 text-xs font-semibold text-accent transition-colors hover:bg-accent/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <Crown size={13} aria-hidden="true" />
+              <span>{profile?.plan === 'PRO' ? 'Upgrade to ELITE' : 'Upgrade plan'}</span>
+            </Link>
+          )}
           {showNotifications && <button type="button" aria-label={unread ? 'Notifications, unread alerts' : 'Notifications'} data-notification-trigger onClick={() => setPanelOpen(true)}
             className="relative flex h-10 w-9 items-center justify-center rounded-lg text-secondary hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent lg:hidden">
             <Bell size={18} aria-hidden="true" />

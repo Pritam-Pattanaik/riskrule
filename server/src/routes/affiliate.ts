@@ -99,7 +99,7 @@ router.get('/stats', authenticate, async (req: AuthRequest, res: Response): Prom
 
     const totalClicks = user.affiliateClicks || 0;
     const signupsCount = referredTraders.length;
-    const conversionsCount = referredTraders.filter((t: any) => t.plan === 'PRO').length;
+    const conversionsCount = referredTraders.filter((t: any) => t.plan === 'PRO' || t.plan === 'ELITE').length;
 
     // Strictly sum verified affiliateEarning records only — never fabricate earnings from user.plan
     const totalEarnings = earningsRecords
@@ -138,7 +138,13 @@ router.get('/stats', authenticate, async (req: AuthRequest, res: Response): Prom
     const nextMonth = new Date(now.getFullYear(), now.getMonth() + (now.getDate() >= 15 ? 1 : 0), 15);
     const nextPayoutStr = nextMonth.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
-    const appUrl = process.env.APP_URL || `http://localhost:${process.env.VITE_PORT || 5173}`;
+    const appUrl = (
+      process.env.APP_URL ||
+      process.env.EXTERNAL_FRONTEND_URL ||
+      (process.env.NODE_ENV === 'production'
+        ? 'https://www.riskrule.in'
+        : `http://localhost:${process.env.VITE_PORT || 5173}`)
+    ).replace(/\/$/, '');
 
     const bankDetails = (user.flowPreferences as any)?.bankDetails || {
       type: 'BANK',
