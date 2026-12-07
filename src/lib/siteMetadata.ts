@@ -1,5 +1,6 @@
-const siteUrl = 'https://riskrule.app';
+const siteUrl = 'https://www.riskrule.in';
 const previewImage = `${siteUrl}/og-image.png`;
+const previewImageAlt = 'RiskRule — Trading Journal, Rule Tracker & Lunar AI Coach';
 
 export const publicPages = {
   '/': {
@@ -74,10 +75,16 @@ export function getPageMetadata(pathname: string) {
       'og:description': description,
       'og:url': canonical,
       'og:image': previewImage,
+      'og:image:secure_url': previewImage,
+      'og:image:type': 'image/png',
+      'og:image:width': '1200',
+      'og:image:height': '630',
+      'og:image:alt': previewImageAlt,
       'twitter:card': 'summary_large_image',
       'twitter:title': title,
       'twitter:description': description,
       'twitter:image': previewImage,
+      'twitter:image:alt': previewImageAlt,
     },
     structuredData: path === '/' ? {
       '@context': 'https://schema.org',
