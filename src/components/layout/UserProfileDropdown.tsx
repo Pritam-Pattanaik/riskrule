@@ -1,5 +1,5 @@
 import React from 'react';
-import { Moon, Sun, LogOut, Settings, Palette } from 'lucide-react';
+import { Moon, Sun, LogOut, Settings, Palette, CreditCard } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useAuthStore } from '../../stores/authStore';
@@ -82,6 +82,19 @@ export default function UserProfileDropdown({ institute = false }: { collapsed?:
           </DropdownMenu.Item>
 
           {!institute && <><DropdownMenu.Item
+            onSelect={() => navigate('/app/settings?tab=billing')}
+            className="flex items-center justify-between px-3 py-2.5 rounded-lg text-[13px] font-medium text-secondary hover:text-primary hover:bg-surface-1 transition-colors cursor-pointer outline-none select-none"
+          >
+            <div className="flex items-center gap-2.5">
+              <CreditCard className="w-4 h-4 text-accent" />
+              <span>Plans & Billing</span>
+            </div>
+            <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-primary">
+              {profile?.plan || 'FREE'}
+            </span>
+          </DropdownMenu.Item>
+
+          <DropdownMenu.Item
             onSelect={() => navigate('/app/settings?tab=appearance')}
             className="flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[13px] font-medium text-secondary hover:text-primary hover:bg-surface-1 transition-colors cursor-pointer outline-none select-none"
           >

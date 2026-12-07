@@ -52,10 +52,11 @@ export default function Login() {
 
     const userRole = useAuthStore.getState().profile?.role;
     const from = location.state?.from;
-    if (typeof from?.pathname === 'string' && /^\/app(?:\/|$)/.test(from.pathname)) {
+    const isBareAppRoot = (from?.pathname === '/app' || from?.pathname === '/app/') && !from?.search && !from?.hash;
+    if (typeof from?.pathname === 'string' && /^\/app(?:\/|$)/.test(from.pathname) && !isBareAppRoot) {
       navigate({ pathname: from.pathname, search: from.search, hash: from.hash }, { replace: true });
     } else {
-      navigate(userRole === 'SUPER_ADMIN' ? '/app/admin' : userRole === 'ADMIN' ? '/app/admin/organizations' : '/app', { replace: true });
+      navigate(userRole === 'SUPER_ADMIN' ? '/app/admin' : userRole === 'ADMIN' ? '/app/admin/organizations' : '/app/affiliate', { replace: true });
     }
   }
 

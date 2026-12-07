@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   TrendingUp, LayoutDashboard, BarChart3, BookOpen, Brain,
   Target, Settings, Shield, ScrollText, Globe, Zap, Building2,
-  ChevronLeft, ChevronRight, X, Search, Bell, Handshake
+  ChevronLeft, ChevronRight, X, Search, Bell, Handshake, CreditCard
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
@@ -118,6 +118,12 @@ function SidebarBody({ expanded, onSearch, onNavigate, onClose, mobile }: {
         label: 'Account',
         items: [
           { name: 'Referrals', path: '/app/affiliate', icon: Handshake },
+          {
+            name: 'Plans & Billing',
+            path: '/app/settings?tab=billing',
+            icon: CreditCard,
+            badge: !organization && (!profile?.plan || profile.plan === 'FREE') ? 'Upgrade' : undefined,
+          },
           { name: 'Settings', path: '/app/settings', icon: Settings },
         ],
       },
@@ -139,10 +145,17 @@ function SidebarBody({ expanded, onSearch, onNavigate, onClose, mobile }: {
       groups.push({ label: 'Admin', items: [{ name: 'Organizations', path: '/app/admin/organizations', icon: Shield }] });
     }
     return groups;
-  }, [profile?.role, organization]);
+  }, [profile?.role, profile?.plan, organization]);
 
-  const isActive = (path: string) =>
-    location.pathname === path || (path !== '/app' && location.pathname.startsWith(path));
+  const isActive = (path: string) => {
+    if (path.includes('?')) {
+      return `${location.pathname}${location.search}` === path;
+    }
+    if (path === '/app/settings' && location.search === '?tab=billing') {
+      return false;
+    }
+    return location.pathname === path || (path !== '/app' && location.pathname.startsWith(path));
+  };
 
   return (
     <div className="flex h-full flex-col overflow-hidden border-r border-border bg-surface">

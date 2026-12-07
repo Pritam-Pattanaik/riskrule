@@ -1,6 +1,13 @@
-import React, { useState } from 'react';
-import { Gift, CheckCircle2, ArrowRight, Calculator, Trophy, ShieldCheck, Zap } from 'lucide-react';
-import { Card } from '../ui/Card';
+import { useState } from 'react';
+import { Gift, ArrowRight, Calculator } from 'lucide-react';
+import { cn } from '../../lib/cn';
+import {
+  AFFILIATE_COMMISSION_PERCENT,
+  PaidPlanId,
+  computeAffiliateReward,
+  formatInrWhole,
+  getRetailPlan,
+} from '../../lib/planPricing';
 
 interface CommissionCalculatorProps {
   onOpenTerms?: () => void;
@@ -8,116 +15,112 @@ interface CommissionCalculatorProps {
 
 export default function CommissionCalculator({ onOpenTerms }: CommissionCalculatorProps) {
   const [traders, setTraders] = useState<number>(12);
-  const proPlanMonthly = 1999;
+  const [selectedPlan, setSelectedPlan] = useState<PaidPlanId>('PRO');
 
-  // Tier calculation:
-  // 1-19: 20% (₹400/trader)
-  // 20-49: 25% (₹500/trader)
-  // 50+: 30% (₹600/trader)
-  const tierRate = traders >= 50 ? 30 : traders >= 20 ? 25 : 20;
+  const planSpec = getRetailPlan(selectedPlan);
+  const baseMonthlyPrice = planSpec.monthlyPrice;
+  const baseRewardPerTrader = computeAffiliateReward(baseMonthlyPrice, AFFILIATE_COMMISSION_PERCENT);
+
+  // Partner projection tiers: 1-19: 20%, 20-49: 25%, 50+: 30%
+  const tierRate = traders >= 50 ? 30 : traders >= 20 ? 25 : AFFILIATE_COMMISSION_PERCENT;
   const tierName = traders >= 50 ? 'Master Elite' : traders >= 20 ? 'Pro Partner' : 'Starter Partner';
-  const monthlyEarnings = Math.round((traders * proPlanMonthly * tierRate) / 100);
+  const rewardPerTrader = computeAffiliateReward(baseMonthlyPrice, tierRate);
+  const monthlyEarnings = traders * rewardPerTrader;
 
   const tiers = [
-    {
-      name: 'Starter',
-      range: '1–19 Traders',
-      rate: '20%',
-      reward: '₹400/mo per Pro',
-      color: 'text-violet-400',
-      active: tierRate === 20,
-    },
-    {
-      name: 'Pro Partner',
-      range: '20–49 Traders',
-      rate: '25%',
-      reward: '₹500/mo per Pro',
-      color: 'text-indigo-400',
-      active: tierRate === 25,
-    },
-    {
-      name: 'Master Elite',
-      range: '50+ Traders',
-      rate: '30%',
-      reward: '₹600/mo per Pro',
-      color: 'text-amber-400',
-      active: tierRate === 30,
-    },
+    { name: 'Starter', range: '1–19 Traders', rate: '20%', reward: `${formatInrWhole(computeAffiliateReward(baseMonthlyPrice, 20))}/mo`, active: tierRate === 20 },
+    { name: 'Pro Partner', range: '20–49 Traders', rate: '25%', reward: `${formatInrWhole(computeAffiliateReward(baseMonthlyPrice, 25))}/mo`, active: tierRate === 25 },
+    { name: 'Master Elite', range: '50+ Traders', rate: '30%', reward: `${formatInrWhole(computeAffiliateReward(baseMonthlyPrice, 30))}/mo`, active: tierRate === 30 },
   ];
 
   return (
-    <Card elevation="card" className="p-6 h-full flex flex-col justify-between space-y-4">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-violet-500/10 border border-violet-500/20 flex items-center justify-center text-violet-400">
-            <Gift className="w-4 h-4 text-violet-300" />
-          </div>
+    <section className="desk-panel flex h-full flex-col justify-between space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-2.5">
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent">
+            <Gift size={16} aria-hidden="true" />
+          </span>
           <div>
-            <h3 className="text-base font-bold text-primary">Commission & Tiers</h3>
-            <p className="text-[11.5px] text-tertiary">20% recurring base up to 30% VIP</p>
+            <h2 className="text-base font-semibold text-primary">Commission estimator</h2>
+            <p className="mt-0.5 text-xs text-secondary">
+              {AFFILIATE_COMMISSION_PERCENT}% commission on verified PRO &amp; ELITE upgrades
+            </p>
           </div>
         </div>
 
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          <span>20% Lifetime</span>
-        </span>
+        <div role="group" aria-label="Referred plan tier" className="inline-grid grid-cols-2 gap-1 rounded-lg border border-border bg-surface-1 p-1 text-xs">
+          {(['PRO', 'ELITE'] as const).map((planId) => {
+            const spec = getRetailPlan(planId);
+            return (
+              <button
+                key={planId}
+                type="button"
+                aria-pressed={selectedPlan === planId}
+                onClick={() => setSelectedPlan(planId)}
+                className={cn(
+                  'rounded-md px-2.5 py-1 font-medium transition-colors',
+                  selectedPlan === planId ? 'bg-surface text-primary shadow-xs' : 'text-secondary hover:text-primary',
+                )}
+              >
+                {spec.name} ({formatInrWhole(spec.monthlyPrice)})
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Main Commission Highlight Banner */}
-      <div className="rounded-xl bg-gradient-to-br from-violet-950/40 via-surface-0 to-surface-0 border border-violet-500/20 p-3.5 space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="text-[10px] font-mono uppercase tracking-wider text-violet-400 font-bold">
-            Baseline Reward Model
+      {/* Baseline Reward Callout */}
+      <div className="space-y-1.5 rounded-lg border border-border bg-surface-1 p-3.5">
+        <div className="flex items-center justify-between text-xs">
+          <span className="font-semibold text-primary">
+            {planSpec.name} · {AFFILIATE_COMMISSION_PERCENT}% commission
           </span>
-          <span className="text-[11px] font-mono text-emerald-400 font-bold">₹400 / mo / trader</span>
+          <span className="font-semibold tabular-nums text-accent">
+            {formatInrWhole(baseRewardPerTrader)} / trader (monthly)
+          </span>
         </div>
-        <p className="text-xs text-secondary leading-snug">
-          Receive <strong className="text-primary font-bold">20% monthly recurring commission</strong> for every active Pro trader (₹1,999/mo plan) for the entire lifetime of their subscription.
+        <p className="text-xs leading-5 text-secondary">
+          Receive {formatInrWhole(baseRewardPerTrader)} on {planSpec.name} monthly ({formatInrWhole(baseMonthlyPrice)}/mo)
+          or {formatInrWhole(computeAffiliateReward(planSpec.annualTotal, AFFILIATE_COMMISSION_PERCENT))} on{' '}
+          {planSpec.name} yearly ({formatInrWhole(planSpec.annualTotal)}/yr).
         </p>
       </div>
 
       {/* Tier Progression Ladder */}
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between text-[11px] text-tertiary">
-          <span className="font-semibold text-secondary">Partner Tier Progression</span>
-          <span className="text-[10px] font-mono">Automatic upgrades</span>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2">
-          {tiers.map((t) => (
-            <div
-              key={t.name}
-              className={`p-2.5 rounded-xl border text-center transition-all ${
-                t.active
-                  ? 'bg-violet-950/30 border-violet-500/40 shadow-xs'
-                  : 'bg-surface-0/60 border-border/70 opacity-80'
-              }`}
-            >
-              <div className="text-[10px] font-bold text-tertiary uppercase truncate">{t.name}</div>
-              <div className={`text-sm font-bold font-mono my-0.5 ${t.color}`}>{t.rate}</div>
-              <div className="text-[9.5px] text-secondary font-mono leading-tight">{t.range}</div>
+      <div className="grid grid-cols-3 gap-2.5">
+        {tiers.map((t) => (
+          <div
+            key={t.name}
+            className={cn(
+              'rounded-lg border p-3 text-center transition-colors',
+              t.active ? 'border-accent/45 bg-accent/[0.06]' : 'border-border bg-surface-1/50',
+            )}
+          >
+            <div className="truncate text-[11px] font-medium text-secondary">{t.name}</div>
+            <div className={cn('my-1 text-base font-semibold tabular-nums', t.active ? 'text-accent' : 'text-primary')}>
+              {t.rate}
             </div>
-          ))}
-        </div>
+            <div className="text-xs font-medium tabular-nums text-primary">{t.reward}</div>
+            <div className="mt-0.5 text-[11px] text-tertiary">{t.range}</div>
+          </div>
+        ))}
       </div>
 
-      {/* Interactive Quick Estimator Slider */}
-      <div className="p-3.5 rounded-xl bg-surface-0/70 border border-border/80 space-y-2.5">
+      {/* Slider */}
+      <div className="space-y-2.5 rounded-lg border border-border bg-surface-1 p-3.5">
         <div className="flex items-center justify-between text-xs">
           <div className="flex items-center gap-1.5">
-            <Calculator className="w-3.5 h-3.5 text-amber-400" />
-            <span className="text-secondary font-semibold">Active Pro Traders:</span>
-            <span className="font-mono font-bold text-primary bg-surface-2 px-2 py-0.5 rounded-md border border-border">
+            <Calculator className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+            <span className="font-medium text-secondary">Active {planSpec.name} traders:</span>
+            <span className="rounded border border-border bg-surface px-2 py-0.5 font-semibold tabular-nums text-primary">
               {traders}
             </span>
           </div>
 
           <div className="text-right">
-            <span className="text-[10px] text-tertiary block">Projected MRR</span>
-            <span className="font-mono text-amber-400 font-bold text-xs">
-              ₹{monthlyEarnings.toLocaleString()}/mo
+            <span className="block text-[11px] text-secondary">Estimated monthly</span>
+            <span className="text-sm font-semibold tabular-nums text-accent">
+              {formatInrWhole(monthlyEarnings)}/mo
             </span>
           </div>
         </div>
@@ -126,28 +129,32 @@ export default function CommissionCalculator({ onOpenTerms }: CommissionCalculat
           type="range"
           min="1"
           max="60"
+          aria-label="Number of referred paid traders"
           value={traders}
           onChange={(e) => setTraders(Number(e.target.value))}
-          className="w-full h-1.5 bg-surface-2 rounded-lg appearance-none cursor-pointer accent-violet-500"
+          className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-surface-2 accent-[rgb(var(--color-accent))]"
         />
 
-        <div className="flex items-center justify-between text-[10px] text-tertiary">
-          <span>Tier Rate: <strong className="text-violet-400 font-semibold">{tierRate}% ({tierName})</strong></span>
-          <span>Zero withdrawal lockup</span>
+        <div className="flex items-center justify-between text-[11px] text-secondary">
+          <span>
+            Rate: <strong className="font-semibold text-primary">{tierRate}% ({tierName})</strong>
+          </span>
+          <span>Verified via Razorpay settlements</span>
         </div>
       </div>
 
-      {/* Footer Link & Terms */}
-      <div className="pt-2 border-t border-border/50 flex items-center justify-between">
+      {/* Footer Link */}
+      <div className="flex items-center justify-between border-t border-border pt-3 text-xs">
         <button
+          type="button"
           onClick={onOpenTerms}
-          className="inline-flex items-center gap-1 text-xs font-semibold text-violet-400 hover:text-violet-300 transition-colors cursor-pointer group"
+          className="desk-link inline-flex items-center gap-1 text-xs"
         >
-          <span>View Partner Agreement & Terms</span>
-          <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+          <span>View partner terms</span>
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
-        <span className="text-[10.5px] text-tertiary">Verified payouts</span>
+        <span className="text-tertiary">Monthly payout cycle</span>
       </div>
-    </Card>
+    </section>
   );
 }
