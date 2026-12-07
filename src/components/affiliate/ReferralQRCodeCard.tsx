@@ -172,7 +172,7 @@ export default function ReferralQRCodeCard({
             marginSize={2}
             bgColor="#ffffff"
             fgColor="#0F172A"
-            level="Q"
+            level="H"
             title="RiskRule Referral QR Code"
             imageSettings={{
               src: riskRuleLogo,
@@ -186,12 +186,15 @@ export default function ReferralQRCodeCard({
           />
         </div>
 
-        {referralCode && (
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1 text-xs">
-            <span className="text-secondary">Code:</span>
-            <span className="font-mono font-semibold text-primary">{referralCode}</span>
-          </div>
-        )}
+        <div className="w-full space-y-1.5 text-center">
+          {referralCode && (
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1 text-xs">
+              <span className="text-secondary">Code:</span>
+              <span className="font-mono font-semibold text-primary">{referralCode}</span>
+            </div>
+          )}
+          <p className="break-all font-mono text-[11px] text-secondary">{referralLink}</p>
+        </div>
       </div>
 
       {/* Primary Send + Image Actions */}
