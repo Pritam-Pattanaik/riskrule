@@ -84,6 +84,8 @@ async function generateOgImage() {
 
   await sharp(Buffer.from(svgOverlay))
     .composite([{ input: logoBadge, left: 104, top: 64 }])
+    .flatten({ background: '#F8FAFC' })
+    .removeAlpha()
     .png({ compressionLevel: 9 })
     .toFile(path.join(PUBLIC_DIR, 'og-image.png'));
   console.log('Generated og-image.png (1200x630)');

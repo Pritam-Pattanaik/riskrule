@@ -57,35 +57,48 @@ export function normalizePagePath(pathname: string) {
   return pathname.replace(/\/+$/, '') || '/';
 }
 
+function buildSocialMeta(title: string, description: string, url?: string) {
+  return {
+    description,
+    'og:type': 'website',
+    'og:site_name': 'RiskRule',
+    'og:title': title,
+    'og:description': description,
+    ...(url ? { 'og:url': url } : {}),
+    'og:image': previewImage,
+    'og:image:secure_url': previewImage,
+    'og:image:type': 'image/png',
+    'og:image:width': '1200',
+    'og:image:height': '630',
+    'og:image:alt': previewImageAlt,
+    'twitter:card': 'summary_large_image',
+    'twitter:title': title,
+    'twitter:description': description,
+    'twitter:image': previewImage,
+    'twitter:image:alt': previewImageAlt,
+  };
+}
+
 export function getPageMetadata(pathname: string) {
   const path = normalizePagePath(pathname);
   const page = Object.hasOwn(publicPages, path) ? publicPages[path as keyof typeof publicPages] : undefined;
-  if (!page) return { title: 'RiskRule', meta: { robots: 'noindex' } };
+  if (!page) {
+    const fallback = publicPages['/'];
+    return {
+      title: 'RiskRule',
+      meta: {
+        robots: 'noindex',
+        ...buildSocialMeta(fallback.title, fallback.description),
+      },
+    };
+  }
 
   const { title, description } = page;
   const canonical = `${siteUrl}${path}`;
   return {
     title,
     canonical,
-    meta: {
-      description,
-      'og:type': 'website',
-      'og:site_name': 'RiskRule',
-      'og:title': title,
-      'og:description': description,
-      'og:url': canonical,
-      'og:image': previewImage,
-      'og:image:secure_url': previewImage,
-      'og:image:type': 'image/png',
-      'og:image:width': '1200',
-      'og:image:height': '630',
-      'og:image:alt': previewImageAlt,
-      'twitter:card': 'summary_large_image',
-      'twitter:title': title,
-      'twitter:description': description,
-      'twitter:image': previewImage,
-      'twitter:image:alt': previewImageAlt,
-    },
+    meta: buildSocialMeta(title, description, canonical),
     structuredData: path === '/' ? {
       '@context': 'https://schema.org',
       '@type': 'WebSite',
