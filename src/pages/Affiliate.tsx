@@ -7,7 +7,6 @@ import ReferralShareCard from '../components/affiliate/ReferralShareCard';
 import ProviderPayoutOverview from '../components/affiliate/ProviderPayoutOverview';
 import PayoutHistoryTable from '../components/affiliate/PayoutHistoryTable';
 import TermsModal from '../components/affiliate/TermsModal';
-import ReferralQRCodeCard from '../components/affiliate/ReferralQRCodeCard';
 import CommissionCalculator from '../components/affiliate/CommissionCalculator';
 import PlanUpgradeSection from '../components/billing/PlanUpgradeSection';
 
@@ -125,15 +124,6 @@ export default function Affiliate() {
             />
             <ProviderPayoutOverview />
           </div>
-
-          {referralLink && (
-            <details className="desk-panel">
-              <summary className="cursor-pointer text-sm font-semibold text-primary">Share by QR code</summary>
-              <div className="max-w-xs pt-3">
-                <ReferralQRCodeCard referralLink={referralLink} />
-              </div>
-            </details>
-          )}
 
           {/* Plan Pricing, Partner Commission Per Upgrade & Direct Account Upgrade */}
           <PlanUpgradeSection
