@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from '../db';
 import { authenticate, authenticateAccountRecovery, AuthRequest } from '../middleware/auth';
+import { paymentRateLimiter } from '../middleware/rateLimiters';
 import { logger } from '../lib/logger';
 import {
   getRazorpay,
@@ -30,6 +31,7 @@ import {
 } from '../lib/orgBilling';
 
 const router = Router();
+router.use((req, res, next) => (req.path === '/webhook' ? next() : paymentRateLimiter(req, res, next)));
 
 // ─── POST /api/payment/create-order ──────────────────────────────────────────
 // Creates a Razorpay Order for a one-time plan payment.

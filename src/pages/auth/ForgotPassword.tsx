@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Link } from 'react-router-dom';
-import { AlertCircle, ArrowRight, ArrowLeft, Mail, CheckCircle2, RefreshCw, Clock, Loader2 } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { AlertCircle, ArrowRight, ArrowLeft, Mail, CheckCircle2, RefreshCw, Clock } from 'lucide-react';
 import { api } from '../../lib/api';
 import { Input } from '../../components/ui/Input';
 import { Button } from '../../components/ui/Button';
@@ -22,6 +22,9 @@ const getFriendlyError = (msg: string): string => {
 };
 
 export default function ForgotPassword() {
+  const [searchParams] = useSearchParams();
+  const fromOrg = searchParams.get('from') === 'org';
+  const loginPath = fromOrg ? '/org/login' : '/login';
   const [email, setEmail] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
@@ -101,7 +104,7 @@ export default function ForgotPassword() {
     return (
       <AuthLayout
         title="Check your email"
-        subtitle="We sent a password reset link to your inbox."
+        subtitle="We sent a temporary password to your inbox."
       >
         <motion.div 
           initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, scale: 0.97 }}
@@ -120,17 +123,24 @@ export default function ForgotPassword() {
             {email}
           </p>
           <p className="text-secondary text-[14px] mb-5 leading-relaxed max-w-sm">
-            you'll receive an email with a link to reset your password.
+            you&apos;ll receive a one-time temporary password. Sign in with it, then update your password to continue.
           </p>
 
           {/* Expiry Notice */}
           <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-warning/10 border border-warning/20 text-warning text-[12px] font-bold mb-8">
             <Clock size={13} />
-            <span>Link expires in 5 minutes</span>
+            <span>Temporary password expires in 15 minutes</span>
           </div>
 
           {/* Actions */}
           <div className="w-full space-y-3">
+            <Link to={loginPath} className="block w-full">
+              <Button className="w-full justify-center min-h-[48px] rounded-xl shadow-md text-[15px] font-bold">
+                <span>Sign in with temporary password</span>
+                <ArrowRight className="w-4 h-4 ml-1 opacity-70" />
+              </Button>
+            </Link>
+
             <Button
               type="button"
               variant="secondary"
@@ -145,18 +155,11 @@ export default function ForgotPassword() {
                   <span>
                     {cooldown > 0
                       ? `Resend in ${cooldown}s`
-                      : 'Resend email'}
+                      : 'Resend temporary password'}
                   </span>
                 </>
               )}
             </Button>
-
-            <Link to="/login" className="block w-full">
-              <Button variant="ghost" className="w-full justify-center min-h-[44px] rounded-xl text-secondary">
-                <ArrowLeft size={15} />
-                <span>Back to Login</span>
-              </Button>
-            </Link>
           </div>
 
           {/* Error on resend */}
@@ -185,7 +188,7 @@ export default function ForgotPassword() {
   return (
     <AuthLayout
       title="Reset your password"
-      subtitle="Enter your email and we'll send you a reset link."
+      subtitle="Enter your registered email and we'll send you a temporary password to sign in."
     >
       <motion.div animate={shouldReduceMotion ? { x: 0 } : { x: shake > 0 ? [-8, 8, -6, 6, -4, 4, 0] : 0 }} transition={{ duration: 0.35 }}>
         
@@ -220,6 +223,12 @@ export default function ForgotPassword() {
             aria-label="Email address"
           />
 
+          {fromOrg && (
+            <p className="text-xs leading-relaxed text-secondary">
+              Institute students without a registered email should ask their organization admin to reset their password.
+            </p>
+          )}
+
           <div className="pt-4">
             <Button
               type="submit"
@@ -229,7 +238,7 @@ export default function ForgotPassword() {
             >
               {!loading && (
                 <>
-                  Send reset link <ArrowRight className="w-4 h-4 ml-1 opacity-70" />
+                  Send temporary password <ArrowRight className="w-4 h-4 ml-1 opacity-70" />
                 </>
               )}
             </Button>
@@ -238,7 +247,7 @@ export default function ForgotPassword() {
       </motion.div>
 
       <div className="mt-8 flex justify-center">
-        <Link to="/login" className="inline-flex items-center gap-1.5 text-sm font-medium text-secondary transition-colors focus-ring rounded">
+        <Link to={loginPath} className="inline-flex items-center gap-1.5 text-sm font-medium text-secondary transition-colors focus-ring rounded">
           <ArrowLeft className="w-4 h-4" />
           Back to Login
         </Link>

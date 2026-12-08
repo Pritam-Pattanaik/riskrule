@@ -3,15 +3,25 @@ import * as dotenv from 'dotenv';
 dotenv.config();
 
 async function seed() {
-  console.log('🌱 Starting database seed...');
-  
-  // 1. Find the test user
+  if (process.env.NODE_ENV === 'production' || !process.argv.includes('--allow-dev-seed')) {
+    console.error('Refusing to run dev seed without NODE_ENV!=production and --allow-dev-seed.');
+    process.exit(1);
+  }
+  const seedEmail = (process.env.SEED_USER_EMAIL || '').trim();
+  if (!seedEmail) {
+    console.error('SEED_USER_EMAIL environment variable is required.');
+    process.exit(1);
+  }
+
+  console.log('Starting development database seed...');
+
+  // 1. Find the explicitly requested target user
   const user = await prisma.user.findUnique({
-    where: { email: 'test@RiskRule.in' },
+    where: { email: seedEmail },
   });
 
   if (!user) {
-    console.error('❌ Test user not found. Please sign up with test@RiskRule.in first.');
+    console.error(`Target seed user not found (${seedEmail}).`);
     process.exit(1);
   }
   

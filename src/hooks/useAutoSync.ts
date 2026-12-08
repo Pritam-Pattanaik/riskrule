@@ -7,7 +7,6 @@ const AUTO_SYNC_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 
 export function useAutoSync() {
   const fetchTrades = useTradeStore(state => state.fetchTrades);
-  const token = useAuthStore(state => state.token);
   const userId = useAuthStore(state => state.user?.id);
   const loading = useAuthStore(state => state.loading);
   const restricted = useAuthStore(state => state.user?.mustChangePassword || state.organization?.status === 'EXPIRED');
@@ -17,7 +16,7 @@ export function useAutoSync() {
   const initialLoad = useRef<{ userId: string; requests: Promise<unknown>; synced: boolean } | null>(null);
 
   useEffect(() => {
-    if (loading || !userId || !token || restricted) {
+    if (loading || !userId || restricted) {
       initialLoad.current = null;
       return;
     }
@@ -46,5 +45,5 @@ export function useAutoSync() {
       active = false;
       clearInterval(interval);
     };
-  }, [loading, userId, token, restricted, fetchTrades, fetchConnections, syncAll]);
+  }, [loading, userId, restricted, fetchTrades, fetchConnections, syncAll]);
 }

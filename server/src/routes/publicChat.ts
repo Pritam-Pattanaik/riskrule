@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { lockService } from '../services/lockService';
 import { getAIProvider } from '../lib/ai/providerFactory';
+import { hasPromptInjection, redactPII, sanitizePromptText } from '../lib/ai/promptGuard';
 import { logger } from '../lib/logger';
 
 const router = Router();
@@ -68,18 +69,22 @@ router.post('/', lockService.authRateLimit(20, 10 * 60_000), async (req: Request
     return;
   }
 
-  const cleanMessage = stripControlChars(parsed.data.message);
+  const cleanMessage = redactPII(sanitizePromptText(parsed.data.message, 400));
   if (!cleanMessage) {
     res.status(400).json({ error: 'Message cannot be empty' });
     return;
   }
+  if (hasPromptInjection(parsed.data.message)) {
+    res.status(400).json({ error: 'Please ask a straightforward question about RiskRule features or pricing.' });
+    return;
+  }
 
-  const pageContext = parsed.data.page ? `\nCurrent visitor page: ${stripControlChars(parsed.data.page)}` : '';
+  const pageContext = parsed.data.page ? `\nCurrent visitor page: ${sanitizePromptText(parsed.data.page, 80)}` : '';
   const messages = [
     { role: 'system' as const, content: `${RISKRULE_GUIDE_SYSTEM_PROMPT}${pageContext}` },
     ...(parsed.data.history || []).map((item) => ({
       role: item.role,
-      content: stripControlChars(item.text),
+      content: redactPII(sanitizePromptText(item.text, 500)),
     })),
     { role: 'user' as const, content: cleanMessage },
   ];

@@ -1,6 +1,6 @@
 /**
  * Centralized API client for RiskRule backend.
- * Automatically attaches JWT token from localStorage.
+ * Authentication uses HttpOnly cookies + double-submit CSRF tokens.
  */
 
 // Determine the API base URL.
@@ -16,14 +16,6 @@ function resolveBaseUrl(): string {
 }
 
 export const BASE_URL = resolveBaseUrl();
-
-export function getToken(): string | null {
-  const token = localStorage.getItem('token');
-  if (token && token !== 'cookie' && token !== 'null' && token !== 'undefined' && token.trim() !== '') {
-    return token.trim();
-  }
-  return null;
-}
 
 let csrfToken: string | null = null;
 let csrfRequest: Promise<string> | null = null;
@@ -51,7 +43,6 @@ export async function getCsrfToken(): Promise<string> {
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getToken();
   const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(options.method || 'GET');
   let csrf = '';
   
@@ -64,7 +55,6 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     'Content-Type': 'application/json',
     // csrf-csrf reads 'csrf-token' header
     ...(csrf ? { 'csrf-token': csrf } : {}),
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(options.headers || {}),
   };
 

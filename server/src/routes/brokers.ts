@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import { prisma } from '../db';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { brokerRateLimiter } from '../middleware/rateLimiters';
 import { brokerAdapterRegistry } from '../lib/brokers/BrokerAdapterRegistry';
 import { lockService } from '../services/lockService';
 import { createNotification } from '../services/notificationService';
@@ -45,7 +46,7 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
 //   - Daily re-auth is FULLY AUTOMATIC — no user action needed
 //
 // For other brokers: standard flow (apiKey + optional metadata)
-router.post('/', authenticate, async (req: AuthRequest, res: Response): Promise<any> => {
+router.post('/', authenticate, brokerRateLimiter, async (req: AuthRequest, res: Response): Promise<any> => {
   try {
     const { broker, apiKey, apiSecret, clientId, mpin, totpSecret, metadata, accountAlias } = req.body;
 
@@ -177,7 +178,7 @@ import { CoachMemoryWriter } from '../services/CoachMemoryWriter';
 // :broker is always the broker providerId (e.g. 'dhan', 'angelone', 'delta_exchange').
 // The route itself has ZERO knowledge of any specific broker.
 // All broker-specific logic lives in server/src/lib/brokers/BrokerAdapterRegistry.ts
-router.post('/sync/:broker', authenticate, async (req: AuthRequest, res: Response): Promise<any> => {
+router.post('/sync/:broker', authenticate, brokerRateLimiter, async (req: AuthRequest, res: Response): Promise<any> => {
   const broker  = String(req.params.broker);
   const lockKey = `${req.userId!}:${broker}`;
 

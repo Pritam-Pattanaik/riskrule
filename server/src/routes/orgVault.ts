@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../db';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { requireOrgContext } from '../middleware/orgAccess';
+import { vaultRateLimiter } from '../middleware/rateLimiters';
 import {
   VaultError,
   confirmOrgUpload,
@@ -12,13 +13,14 @@ import {
 } from '../services/r2VaultService';
 
 const router = Router();
+router.use(vaultRateLimiter);
 
 const uploadUrlSchema = z.object({
   category: z.enum(['PLAYBOOK', 'REPORT', 'SCREENSHOT', 'BRANDING', 'ARCHIVE']),
   title: z.string().trim().min(1).max(140),
   fileName: z.string().trim().min(1).max(120),
   mimeType: z.string().trim().min(3).max(100),
-  sizeBytes: z.number().int().positive(),
+  sizeBytes: z.number().int().positive().max(25 * 1024 * 1024, 'Max file size is 25 MB'),
   batchId: z.string().uuid().optional().nullable(),
 });
 

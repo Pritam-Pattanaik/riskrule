@@ -62,12 +62,12 @@ export default function MarketingLayout() {
   const [scrolled, setScrolled] = useState(false);
   const [pastHero, setPastHero] = useState(false);
   const location = useLocation();
-  const { token } = useAuthStore();
+  const { user } = useAuthStore();
   const { setBetaModalOpen } = useUIStore();
   const { bannerVisible, openSettings } = useCookieConsent();
   const path = normalizePagePath(location.pathname);
   const isLandingOrPricing = path === '/' || path === '/pricing';
-  const showMobileSignup = !token && pastHero && !mobileMenuOpen && !isLandingOrPricing && !bannerVisible
+  const showMobileSignup = !user && pastHero && !mobileMenuOpen && !isLandingOrPricing && !bannerVisible
     && !location.pathname.startsWith('/privacy') && !location.pathname.startsWith('/terms')
     && !location.pathname.startsWith('/cookie-policy');
 
@@ -155,7 +155,7 @@ export default function MarketingLayout() {
           <div className="ml-auto flex shrink-0 items-center gap-1 lg:ml-0">
             <Link to="/org/login" className={cn(quietLink, 'inline-flex min-h-11 items-center px-2 font-semibold text-accent lg:px-3')}>Institutes</Link>
             <div className="hidden items-center gap-1 sm:flex">
-              {token ? (
+              {user ? (
                 <Link to="/app" className={cn(btnPrimary, 'h-10 px-4 text-sm')}>Open app</Link>
               ) : (
                 <>
@@ -217,7 +217,7 @@ export default function MarketingLayout() {
             </nav>
 
             <div className="mt-5 flex flex-col gap-3">
-              {token ? (
+              {user ? (
                 <Link to="/app" onClick={() => setMobileMenuOpen(false)} className={cn(btnPrimary, 'w-full')}>
                   Open app
                 </Link>
@@ -253,7 +253,7 @@ export default function MarketingLayout() {
             <p className="mt-4 max-w-xs text-sm leading-6 text-slate-400">
               The trading journal that checks every session against your own rules. Built for Indian traders.
             </p>
-            {!token && (
+            {!user && (
               <Link to="/signup" className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--brand-green)] transition-colors ">
                 Start free <ArrowRight size={15} aria-hidden="true" />
               </Link>

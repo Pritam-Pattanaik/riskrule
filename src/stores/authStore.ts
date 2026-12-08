@@ -34,8 +34,6 @@ interface AuthState {
   user: Profile | null;
   profile: Profile | null; // backwards compatibility alias
   organization: OrgContext | null;
-  session: { token: string } | null;
-  token: string | null;
   loading: boolean;
   initialize: () => Promise<void>;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
@@ -50,56 +48,57 @@ interface AuthState {
     password: string;
   }) => Promise<{ error: string | null }>;
   forceChangePassword: (currentPassword: string, newPassword: string) => Promise<{ error: string | null }>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<{ error: string | null }>;
   signOut: () => void;
   updateProfile: (updates: Partial<Profile>) => Promise<{ error: string | null }>;
   deleteAccount: () => Promise<{ error: string | null }>;
+}
+
+function clearClientAuthArtifacts(): void {
+  try {
+    localStorage.removeItem('token');
+    localStorage.removeItem('lastActiveConversationId');
+    localStorage.removeItem('riskrule-chatbot-messages-v2');
+  } catch { /* ignore storage errors */ }
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   profile: null,
   organization: null,
-  // Resolve the existing session in initialize so the first render matches the public HTML.
-  session: null,
-  token: null,
+  // Resolve the HttpOnly cookie session in initialize so the first render matches the public HTML.
   loading: true,
 
   initialize: async () => {
     try {
-      const data = await api.get<{ token?: string; user: Profile; organization?: OrgContext | null }>('/auth/me');
+      const data = await api.get<{ user: Profile; organization?: OrgContext | null }>('/auth/me');
       const current = get();
       if (current.user?.id !== data.user.id || current.user?.role !== data.user.role ||
           current.organization?.id !== data.organization?.id || current.organization?.role !== data.organization?.role ||
           current.organization?.status !== data.organization?.status) {
         queryClient.clear();
       }
-      const validToken = data.token || localStorage.getItem('token') || '';
-      if (validToken && validToken !== 'cookie') {
-        localStorage.setItem('token', validToken);
-      }
+      try { localStorage.removeItem('token'); } catch { /* ignore */ }
       set({
         user: data.user,
         profile: data.user,
         organization: data.organization ?? null,
-        session: validToken ? { token: validToken } : null,
-        token: validToken || null,
         loading: false,
       });
-    } catch (err) {
+    } catch {
       queryClient.clear();
-      localStorage.removeItem('token');
-      set({ token: null, session: null, user: null, profile: null, organization: null, loading: false });
+      try { localStorage.removeItem('token'); } catch { /* ignore */ }
+      set({ user: null, profile: null, organization: null, loading: false });
     }
   },
 
   signIn: async (email, password) => {
     try {
-      const data = await api.post<{ token: string; user: Profile }>('/auth/login', { email, password });
-      // Store token in localStorage for backward compat with any code still reading it
+      const data = await api.post<{ user: Profile }>('/auth/login', { email, password });
       clearCsrfToken();
       queryClient.clear();
-      localStorage.setItem('token', data.token);
-      set({ token: data.token, session: { token: data.token }, user: data.user, profile: data.user, organization: null });
+      try { localStorage.removeItem('token'); } catch { /* ignore */ }
+      set({ user: data.user, profile: data.user, organization: null });
       return { error: null };
     } catch (err: any) {
       return { error: err.message };
@@ -108,11 +107,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   signUp: async (email, password, fullName, phoneNumber, referralCode) => {
     try {
-      const data = await api.post<{ token: string; user: Profile }>('/auth/signup', { email, password, fullName, phoneNumber, referralCode });
+      const data = await api.post<{ user: Profile }>('/auth/signup', { email, password, fullName, phoneNumber, referralCode });
       clearCsrfToken();
       queryClient.clear();
-      localStorage.setItem('token', data.token);
-      set({ token: data.token, session: { token: data.token }, user: data.user, profile: data.user, organization: null });
+      try { localStorage.removeItem('token'); } catch { /* ignore */ }
+      set({ user: data.user, profile: data.user, organization: null });
       return { error: null };
     } catch (err: any) {
       return { error: err.message };
@@ -121,17 +120,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   orgSignIn: async (orgCode, identifier, password) => {
     try {
-      const data = await api.post<{ token: string; user: Profile; organization: OrgContext }>('/auth/org/login', {
+      const data = await api.post<{ user: Profile; organization: OrgContext }>('/auth/org/login', {
         orgCode,
         identifier,
         password,
       });
       clearCsrfToken();
       queryClient.clear();
-      localStorage.setItem('token', data.token);
+      try { localStorage.removeItem('token'); } catch { /* ignore */ }
       set({
-        token: data.token,
-        session: { token: data.token },
         user: data.user,
         profile: data.user,
         organization: data.organization,
@@ -144,13 +141,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   orgSignUp: async (payload) => {
     try {
-      const data = await api.post<{ token: string; user: Profile; organization: OrgContext }>('/auth/org/signup', payload);
+      const data = await api.post<{ user: Profile; organization: OrgContext }>('/auth/org/signup', payload);
       clearCsrfToken();
       queryClient.clear();
-      localStorage.setItem('token', data.token);
+      try { localStorage.removeItem('token'); } catch { /* ignore */ }
       set({
-        token: data.token,
-        session: { token: data.token },
         user: data.user,
         profile: data.user,
         organization: data.organization,
@@ -163,15 +158,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   forceChangePassword: async (currentPassword, newPassword) => {
     try {
-      const data = await api.post<{ token: string; mustChangePassword: boolean }>('/auth/force-change-password', {
+      await api.post<{ mustChangePassword: boolean }>('/auth/force-change-password', {
         currentPassword,
         newPassword,
       });
       clearCsrfToken();
-      localStorage.setItem('token', data.token);
       set((state) => ({
-        token: data.token,
-        session: { token: data.token },
         user: state.user ? { ...state.user, mustChangePassword: false } : null,
         profile: state.profile ? { ...state.profile, mustChangePassword: false } : null,
       }));
@@ -181,12 +173,24 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
+  changePassword: async (currentPassword, newPassword) => {
+    try {
+      await api.post<{ success: boolean }>('/auth/change-password', {
+        currentPassword,
+        newPassword,
+      });
+      clearCsrfToken();
+      return { error: null };
+    } catch (err: any) {
+      return { error: err.message };
+    }
+  },
+
   signOut: () => {
-    // Call server to clear the HttpOnly cookie
     api.post('/auth/logout', {}).catch(() => {}).finally(clearCsrfToken);
     queryClient.clear();
-    localStorage.removeItem('token');
-    set({ token: null, session: null, user: null, profile: null, organization: null });
+    clearClientAuthArtifacts();
+    set({ user: null, profile: null, organization: null });
   },
 
   deleteAccount: async () => {
@@ -194,8 +198,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await api.delete('/auth/account');
       clearCsrfToken();
       queryClient.clear();
-      localStorage.removeItem('token');
-      set({ token: null, session: null, user: null, profile: null, organization: null });
+      clearClientAuthArtifacts();
+      set({ user: null, profile: null, organization: null });
       return { error: null };
     } catch (err: any) {
       return { error: err.message };
