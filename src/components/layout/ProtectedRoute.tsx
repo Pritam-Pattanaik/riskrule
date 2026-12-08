@@ -20,8 +20,9 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
     return <Navigate to={institute ? '/org/login' : '/login'} state={{ from: location }} replace />;
   }
 
-  if (user?.mustChangePassword && location.pathname !== '/org/force-password') {
-    return <Navigate to="/org/force-password" replace />;
+  const forcePasswordPath = organization ? '/org/force-password' : '/force-password';
+  if (user?.mustChangePassword && location.pathname !== '/org/force-password' && location.pathname !== '/force-password') {
+    return <Navigate to={forcePasswordPath} replace />;
   }
   if (organization?.status === 'EXPIRED' && location.pathname !== '/app/org/billing') {
     return <Navigate to="/app/org/billing" replace />;

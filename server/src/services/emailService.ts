@@ -125,6 +125,10 @@ export function isDeliverableRecipientEmail(
   return true;
 }
 
+function stripHeaderNewlines(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').trim();
+}
+
 async function sendTransactionalEmail(params: {
   to: string;
   subject: string;
@@ -132,13 +136,15 @@ async function sendTransactionalEmail(params: {
   text: string;
   label: string;
 }): Promise<boolean> {
-  const fromName  = (process.env.EMAIL_FROM_NAME || 'RiskRule').trim() || 'RiskRule';
-  const fromEmail = (
+  const fromName  = stripHeaderNewlines(process.env.EMAIL_FROM_NAME || 'RiskRule') || 'RiskRule';
+  const fromEmail = stripHeaderNewlines(
     process.env.SMTP_FROM_EMAIL ||
     process.env.SMTP_USER ||
     process.env.GMAIL_USER ||
     DEFAULT_BRAND_EMAIL
-  ).trim();
+  );
+  const safeTo = stripHeaderNewlines(params.to);
+  const safeSubject = stripHeaderNewlines(params.subject);
 
   // ── 1. Generic / Gmail SMTP ────────────────────────────────────────────────
   const transport = getSmtpTransporter();
@@ -146,12 +152,12 @@ async function sendTransactionalEmail(params: {
     try {
       await transport.sendMail({
         from: `"${fromName}" <${fromEmail}>`,
-        to: params.to,
-        subject: params.subject,
+        to: safeTo,
+        subject: safeSubject,
         html: params.html,
         text: params.text,
       });
-      logger.info(`[EmailService] ${params.label} sent via SMTP to ${params.to.substring(0, 3)}***`);
+      logger.info(`[EmailService] ${params.label} sent via SMTP to ${safeTo.substring(0, 3)}***`);
       return true;
     } catch (err: any) {
       logger.error(`[EmailService] ${params.label} SMTP send failed`, { code: err?.code, message: err?.message });
@@ -159,14 +165,14 @@ async function sendTransactionalEmail(params: {
   }
 
   // ── 2. Resend API ──────────────────────────────────────────────────────────
-  const resendSender = process.env.RESEND_FROM_EMAIL?.trim();
+  const resendSender = stripHeaderNewlines(process.env.RESEND_FROM_EMAIL || '');
   const resend = resendSender ? getResendClient() : null;
   if (resend) {
     try {
       const { error } = await resend.emails.send({
         from: `${fromName} <${resendSender}>`,
-        to: [params.to],
-        subject: params.subject,
+        to: [safeTo],
+        subject: safeSubject,
         html: params.html,
         text: params.text,
       });
@@ -174,7 +180,7 @@ async function sendTransactionalEmail(params: {
         logger.error(`[EmailService] ${params.label} Resend send failed`, { name: error.name });
         return false;
       }
-      logger.info(`[EmailService] ${params.label} sent via Resend to ${params.to.substring(0, 3)}***`);
+      logger.info(`[EmailService] ${params.label} sent via Resend to ${safeTo.substring(0, 3)}***`);
       return true;
     } catch (err: any) {
       logger.error(`[EmailService] ${params.label} Resend send failed`, { name: err?.name });
@@ -208,6 +214,192 @@ export async function sendPasswordResetEmail(
     html,
     text,
     label: 'Password reset email',
+  });
+}
+
+export interface TemporaryPasswordEmailInput {
+  to: string;
+  name?: string | null;
+  tempPassword: string;
+  expiryMinutes?: number;
+  isOrgAccount?: boolean;
+}
+
+export function buildTemporaryPasswordEmailText(params: {
+  firstName: string;
+  tempPassword: string;
+  loginUrl: string;
+  expiryMinutes: number;
+  supportEmail: string;
+}): string {
+  return `Hi ${params.firstName},
+
+We received a request to reset your RiskRule password.
+
+Use this one-time temporary password to sign in:
+${params.tempPassword}
+
+Next steps:
+1. Sign in here: ${params.loginUrl}
+2. Enter your email and the temporary password above.
+3. Update your password when prompted before accessing your workspace.
+
+This temporary password expires in ${params.expiryMinutes} minutes and can only be used once.
+Your existing password remains active until you sign in with this temporary password. If you didn't request this, you can safely ignore this email.
+
+— Team RiskRule
+Need help? Contact ${params.supportEmail}`;
+}
+
+export function buildTemporaryPasswordEmailHtml(params: {
+  firstName: string;
+  tempPassword: string;
+  loginUrl: string;
+  expiryMinutes: number;
+  supportEmail: string;
+  appUrl: string;
+}): string {
+  const safeFirstName = escapeHtml(params.firstName);
+  const safeTempPassword = escapeHtml(params.tempPassword);
+  const safeLoginUrl = escapeHtml(params.loginUrl);
+  const safeSupportEmail = escapeHtml(params.supportEmail);
+  const safeAppUrl = escapeHtml(params.appUrl);
+  const safeLogoUrl = escapeHtml(`${params.appUrl}/icon-192x192.png`);
+  const safeDomainLabel = escapeHtml(params.appUrl.replace(/^https?:\/\//, ''));
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Your temporary RiskRule password</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0F172A;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#F8FAFC;padding:40px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background-color:#FFFFFF;border:1px solid #E2E8F0;border-radius:16px;overflow:hidden;">
+          <tr>
+            <td style="padding:20px 28px;border-bottom:1px solid #E2E8F0;background-color:#F8FAFC;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td valign="middle">
+                    <table role="presentation" cellpadding="0" cellspacing="0">
+                      <tr>
+                        <td valign="middle" style="padding-right:10px;">
+                          <img src="${safeLogoUrl}" alt="RiskRule Logo" width="32" height="32" style="display:block;border-radius:8px;border:1px solid #E2E8F0;" />
+                        </td>
+                        <td valign="middle" style="font-size:18px;font-weight:700;letter-spacing:-0.02em;color:#0F172A;">
+                          Risk<span style="color:#B91C1C;">Rule</span>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td align="right" valign="middle">
+                    <span style="display:inline-block;padding:4px 10px;border-radius:999px;background-color:#FEF3C7;border:1px solid #FDE68A;font-size:11px;font-weight:600;color:#92400E;">
+                      Expires in ${params.expiryMinutes} min
+                    </span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <tr>
+            <td style="padding:32px 28px 24px 28px;">
+              <h1 style="margin:0 0 12px 0;font-size:22px;font-weight:700;line-height:1.25;letter-spacing:-0.02em;color:#0F172A;">
+                Your temporary password
+              </h1>
+              <p style="margin:0 0 20px 0;font-size:15px;line-height:1.65;color:#475569;">
+                Hi ${safeFirstName}, use this one-time temporary password to sign in to your RiskRule account. You will be asked to choose a new personal password right after signing in.
+              </p>
+
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#F8FAFC;border:1px solid #CBD5E1;border-radius:12px;margin-bottom:22px;">
+                <tr>
+                  <td align="center" style="padding:18px 20px;">
+                    <p style="margin:0 0 6px 0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#64748B;">
+                      Temporary Password
+                    </p>
+                    <p style="margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:22px;font-weight:700;letter-spacing:0.08em;color:#0F172A;">
+                      ${safeTempPassword}
+                    </p>
+                  </td>
+                </tr>
+              </table>
+
+              <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:22px;">
+                <tr>
+                  <td align="center" bgcolor="#0F172A" style="border-radius:10px;">
+                    <a href="${safeLoginUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:12px 26px;font-size:14.5px;font-weight:700;color:#FFFFFF;text-decoration:none;border-radius:10px;">
+                      Sign in with Temporary Password &rarr;
+                    </a>
+                  </td>
+                </tr>
+              </table>
+
+              <p style="margin:0;font-size:12.5px;line-height:1.6;color:#64748B;border-top:1px solid #E2E8F0;padding-top:16px;">
+                This temporary password expires in <strong>${params.expiryMinutes} minutes</strong> and can only be used once. Your existing password remains unchanged unless you sign in with this temporary password. If you didn&apos;t request this, you can safely ignore this email.
+              </p>
+            </td>
+          </tr>
+
+          <tr>
+            <td style="padding:20px 28px;background-color:#F8FAFC;border-top:1px solid #E2E8F0;">
+              <p style="margin:0 0 6px 0;font-size:13.5px;font-weight:600;color:#0F172A;">
+                &mdash; Team RiskRule
+              </p>
+              <p style="margin:0 0 8px 0;font-size:12px;line-height:1.6;color:#64748B;">
+                Need help? Contact
+                <a href="mailto:${safeSupportEmail}" style="color:#047857;text-decoration:none;">${safeSupportEmail}</a>
+                &middot;
+                <a href="${safeAppUrl}/privacy" style="color:#047857;text-decoration:none;">Privacy</a>
+              </p>
+              <p style="margin:0;font-size:11.5px;color:#94A3B8;">
+                &copy; ${new Date().getFullYear()} RiskRule &middot; ${safeDomainLabel}
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+/**
+ * Sends a one-time temporary password email for forgotten password recovery.
+ */
+export async function sendTemporaryPasswordEmail(input: TemporaryPasswordEmailInput): Promise<boolean> {
+  const expiryMinutes = input.expiryMinutes ?? 15;
+  const firstName = resolveFirstName(input.name);
+  const appUrl = resolvePublicAppUrl();
+  const loginPath = input.isOrgAccount ? '/org/login' : '/login';
+  const loginUrl = `${appUrl}${loginPath}`;
+  const supportEmail = getSupportEmail();
+
+  const html = buildTemporaryPasswordEmailHtml({
+    firstName,
+    tempPassword: input.tempPassword,
+    loginUrl,
+    expiryMinutes,
+    supportEmail,
+    appUrl,
+  });
+  const text = buildTemporaryPasswordEmailText({
+    firstName,
+    tempPassword: input.tempPassword,
+    loginUrl,
+    expiryMinutes,
+    supportEmail,
+  });
+
+  return sendTransactionalEmail({
+    to: input.to,
+    subject: 'Your temporary RiskRule password',
+    html,
+    text,
+    label: 'Temporary password email',
   });
 }
 

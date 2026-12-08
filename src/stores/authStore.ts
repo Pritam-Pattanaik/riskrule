@@ -48,6 +48,7 @@ interface AuthState {
     password: string;
   }) => Promise<{ error: string | null }>;
   forceChangePassword: (currentPassword: string, newPassword: string) => Promise<{ error: string | null }>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<{ error: string | null }>;
   signOut: () => void;
   updateProfile: (updates: Partial<Profile>) => Promise<{ error: string | null }>;
   deleteAccount: () => Promise<{ error: string | null }>;
@@ -166,6 +167,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         user: state.user ? { ...state.user, mustChangePassword: false } : null,
         profile: state.profile ? { ...state.profile, mustChangePassword: false } : null,
       }));
+      return { error: null };
+    } catch (err: any) {
+      return { error: err.message };
+    }
+  },
+
+  changePassword: async (currentPassword, newPassword) => {
+    try {
+      await api.post<{ success: boolean }>('/auth/change-password', {
+        currentPassword,
+        newPassword,
+      });
+      clearCsrfToken();
       return { error: null };
     } catch (err: any) {
       return { error: err.message };

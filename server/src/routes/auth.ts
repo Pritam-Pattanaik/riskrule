@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { prisma } from '../db';
 import { authenticate, authenticateAccountRecovery, AuthRequest } from '../middleware/auth';
 import { lockService } from '../services/lockService';
-import { dispatchWelcomeEmailOnSignup, sendPasswordResetEmail } from '../services/emailService';
+import { dispatchWelcomeEmailOnSignup, sendTemporaryPasswordEmail } from '../services/emailService';
 import { logger } from '../lib/logger';
 import { cache } from '../lib/redis';
 import { isValidEmailFormat, isDisposableEmail } from '../lib/disposableEmail';
@@ -14,12 +14,14 @@ import { isValidPhoneNumber, normalizePhoneNumber } from '../lib/phoneValidation
 import { generateReferralCode } from '../domain/affiliate';
 import {
   canUseEmailPasswordReset,
+  generateTemporaryPassword,
   normalizeOrgCode,
   normalizeOrgLoginId,
   validateOrgPassword,
 } from '../lib/orgAuth';
 import { isOrgSessionActive } from '../lib/orgScope';
 import { canAccessExpiredOrgBilling, effectiveOrganizationStatus, orgEntitlementSelect } from '../lib/orgEntitlements';
+import { createRateLimitMiddleware } from '../middleware/rateLimiters';
 
 const router = Router();
 
@@ -27,8 +29,142 @@ const COOKIE_OPTIONS = {
   httpOnly: true,
   secure: process.env.NODE_ENV === 'production',
   sameSite: 'lax' as const,
+  path: '/',
   maxAge: 7 * 24 * 60 * 60 * 1000, // L-2 fix: 7 days (reduced from 30)
 };
+
+const CLEAR_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: 'lax' as const,
+  path: '/',
+};
+
+const TEMP_PASSWORD_PREFIX = 'temp:';
+const TEMP_PASSWORD_EXPIRY_MINUTES = 15;
+const TEMP_PASSWORD_EXPIRY_MS = TEMP_PASSWORD_EXPIRY_MINUTES * 60 * 1000;
+const MAX_TEMP_PASSWORD_ATTEMPTS = 5;
+const DUMMY_BCRYPT_HASH = '$2b$12$C6UzMDM.H6dfI/f/IKcEeO9Q9c1gW4Y9t5U3n4o6h5Q2l8Q2x9r7K';
+
+const forgotPasswordLimiter = createRateLimitMiddleware({
+  prefix: 'forgot-pwd',
+  maxRequests: 5,
+  windowMs: 15 * 60_000,
+  scope: 'ip',
+  message: 'Too many password reset requests. Please wait 15 minutes and try again.',
+});
+
+const passwordChangeLimiter = createRateLimitMiddleware({
+  prefix: 'pwd-change',
+  maxRequests: 10,
+  windowMs: 15 * 60_000,
+  scope: 'userOrIp',
+  message: 'Too many password update attempts. Please wait a moment and try again.',
+});
+
+type PasswordCheckResult =
+  | { matched: false }
+  | { matched: true; usedTempPassword: false }
+  | { matched: true; usedTempPassword: true; tempRecordId: string; tempHash: string };
+
+async function verifyPasswordOrTemp(
+  user: { id: string; password: string; mustChangePassword: boolean },
+  candidatePassword: string,
+): Promise<PasswordCheckResult> {
+  const matchesPermanent = await bcrypt.compare(candidatePassword, user.password);
+  if (matchesPermanent) {
+    if (!user.mustChangePassword) {
+      await prisma.passwordResetToken.deleteMany({
+        where: { userId: user.id, tokenHash: { startsWith: TEMP_PASSWORD_PREFIX } },
+      }).catch(() => {});
+      await cache.del(`pwd-temp-attempts:${user.id}`).catch(() => {});
+    }
+    return { matched: true, usedTempPassword: false };
+  }
+
+  const now = new Date();
+  const tempRecord = await prisma.passwordResetToken.findFirst({
+    where: {
+      userId: user.id,
+      tokenHash: { startsWith: TEMP_PASSWORD_PREFIX },
+      expiresAt: { gt: now },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  if (!tempRecord) {
+    return { matched: false };
+  }
+
+  const attemptKey = `pwd-temp-attempts:${user.id}`;
+  const attempts = Number((await cache.get(attemptKey)) || '0');
+  if (Number.isFinite(attempts) && attempts >= MAX_TEMP_PASSWORD_ATTEMPTS) {
+    await prisma.passwordResetToken.deleteMany({
+      where: { userId: user.id, tokenHash: { startsWith: TEMP_PASSWORD_PREFIX } },
+    }).catch(() => {});
+    return { matched: false };
+  }
+
+  const tempHash = tempRecord.tokenHash.slice(TEMP_PASSWORD_PREFIX.length);
+  const matchesTemp = await bcrypt.compare(candidatePassword, tempHash);
+  if (!matchesTemp) {
+    const nextAttempts = (Number.isFinite(attempts) ? attempts : 0) + 1;
+    await cache.setex(attemptKey, TEMP_PASSWORD_EXPIRY_MINUTES * 60, String(nextAttempts)).catch(() => {});
+    if (nextAttempts >= MAX_TEMP_PASSWORD_ATTEMPTS) {
+      await prisma.passwordResetToken.deleteMany({
+        where: { userId: user.id, tokenHash: { startsWith: TEMP_PASSWORD_PREFIX } },
+      }).catch(() => {});
+    }
+    return { matched: false };
+  }
+
+  return { matched: true, usedTempPassword: true, tempRecordId: tempRecord.id, tempHash };
+}
+
+async function activateTempPasswordSession(params: {
+  userId: string;
+  tempRecordId: string;
+  tempHash: string;
+  ip: string;
+  userAgent: string;
+}) {
+  const updatedUser = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${params.userId}::uuid FOR UPDATE`;
+    const now = new Date();
+    const claimed = await tx.passwordResetToken.deleteMany({
+      where: { id: params.tempRecordId, expiresAt: { gt: now } },
+    });
+    if (claimed.count !== 1) return null;
+
+    const updated = await tx.user.update({
+      where: { id: params.userId },
+      data: {
+        password: params.tempHash,
+        mustChangePassword: true,
+        tokenVersion: { increment: 1 },
+        updatedAt: now,
+      },
+    });
+
+    await tx.passwordResetToken.deleteMany({ where: { userId: params.userId } });
+    await tx.auditLog.create({
+      data: {
+        adminId: params.userId,
+        action: 'TEMP_PASSWORD_SIGN_IN',
+        targetType: 'USER',
+        targetId: params.userId,
+        details: JSON.stringify({ ip: params.ip, userAgent: params.userAgent.substring(0, 200) }),
+      },
+    });
+
+    return updated;
+  });
+
+  if (updatedUser) {
+    await cache.del(`pwd-temp-attempts:${params.userId}`).catch(() => {});
+  }
+  return updatedUser;
+}
 
 const signupSchema = z.object({
   email: z.string()
@@ -44,7 +180,7 @@ const signupSchema = z.object({
     .refine((val) => isValidPhoneNumber(val), {
       message: 'Please enter a valid 10-15 digit phone number (optionally with country code, e.g. +91 9876543210).',
     }),
-  password: z.string().min(8, 'Password must be at least 8 characters').regex(/[A-Z]/, 'Password must contain at least one uppercase letter').regex(/[0-9]/, 'Password must contain at least one number'),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(128, 'Password must be at most 128 characters').regex(/[A-Z]/, 'Password must contain at least one uppercase letter').regex(/[0-9]/, 'Password must contain at least one number'),
   fullName: z.string().optional(),
   referralCode: z.string().optional(),
 });
@@ -148,6 +284,7 @@ const orgSignupSchema = z.object({
     }),
   password: z.string()
     .min(8, 'Password must be at least 8 characters')
+    .max(128, 'Password must be at most 128 characters')
     .regex(/[A-Z]/, 'Password must contain at least one uppercase letter')
     .regex(/[0-9]/, 'Password must contain at least one number'),
 });
@@ -294,7 +431,7 @@ router.post('/org/signup', lockService.authRateLimit(), async (req: Request, res
 const orgLoginSchema = z.object({
   orgCode: z.string().trim().min(3, 'Organization code is required'),
   identifier: z.string().trim().min(2, 'Login ID or email is required'),
-  password: z.string().min(1, 'Password is required'),
+  password: z.string().min(1, 'Password is required').max(128, 'Invalid organization credentials'),
 });
 
 // POST /api/auth/org/login — Sign in via Org Code + (Student Login ID or Staff Email)
@@ -319,6 +456,7 @@ router.post('/org/login', lockService.authRateLimit(), async (req: Request, res:
       include: { subscriptions: orgEntitlementSelect.subscriptions },
     });
     if (!organization) {
+      await bcrypt.compare(parsed.data.password, DUMMY_BCRYPT_HASH);
       res.status(401).json({ error: 'Invalid organization credentials' });
       return;
     }
@@ -364,12 +502,13 @@ router.post('/org/login', lockService.authRateLimit(), async (req: Request, res:
     }
 
     if (!member || !member.user) {
+      await bcrypt.compare(parsed.data.password, DUMMY_BCRYPT_HASH);
       res.status(401).json({ error: 'Invalid organization credentials' });
       return;
     }
 
-    const validPassword = await bcrypt.compare(parsed.data.password, member.user.password);
-    if (!validPassword) {
+    const pwdCheck = await verifyPasswordOrTemp(member.user, parsed.data.password);
+    if (!pwdCheck.matched) {
       res.status(401).json({ error: 'Invalid organization credentials' });
       return;
     }
@@ -382,24 +521,42 @@ router.post('/org/login', lockService.authRateLimit(), async (req: Request, res:
       return;
     }
 
+    let activeUser = member.user;
+    if (pwdCheck.usedTempPassword) {
+      const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
+      const userAgent = (req.headers['user-agent'] || 'unknown').substring(0, 500);
+      const updatedUser = await activateTempPasswordSession({
+        userId: member.user.id,
+        tempRecordId: pwdCheck.tempRecordId,
+        tempHash: pwdCheck.tempHash,
+        ip,
+        userAgent,
+      });
+      if (!updatedUser) {
+        res.status(401).json({ error: 'Invalid organization credentials' });
+        return;
+      }
+      activeUser = updatedUser;
+    }
+
     const token = signAccessToken({
-      id: member.user.id,
-      tokenVersion: member.user.tokenVersion,
+      id: activeUser.id,
+      tokenVersion: activeUser.tokenVersion,
       orgId: organization.id,
     });
     res.cookie('token', token, COOKIE_OPTIONS);
 
     res.json({
       user: {
-        id: member.user.id,
-        email: member.user.isSyntheticEmail ? null : member.user.email,
-        fullName: member.user.fullName,
-        phoneNumber: member.user.phoneNumber,
-        avatarUrl: member.user.avatarUrl,
-        timezone: member.user.timezone,
-        role: member.user.role,
-        plan: member.user.plan || 'FREE',
-        mustChangePassword: member.user.mustChangePassword,
+        id: activeUser.id,
+        email: activeUser.isSyntheticEmail ? null : activeUser.email,
+        fullName: activeUser.fullName,
+        phoneNumber: activeUser.phoneNumber,
+        avatarUrl: activeUser.avatarUrl,
+        timezone: activeUser.timezone,
+        role: activeUser.role,
+        plan: activeUser.plan || 'FREE',
+        mustChangePassword: Boolean(activeUser.mustChangePassword),
       },
       organization: {
         id: organization.id,
@@ -420,72 +577,115 @@ router.post('/org/login', lockService.authRateLimit(), async (req: Request, res:
   }
 });
 
-const forceChangePasswordSchema = z.object({
-  currentPassword: z.string().min(1, 'Current password is required'),
-  newPassword: z.string().min(8, 'New password must be at least 8 characters'),
+const passwordChangeSchema = z.object({
+  currentPassword: z.string().min(1, 'Current password is required').max(128, 'Current password is invalid'),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters').max(128, 'New password must be at most 128 characters'),
 });
 
-// POST /api/auth/force-change-password — Required on first login for org-provisioned accounts
-router.post('/force-change-password', authenticateAccountRecovery, async (req: AuthRequest, res: Response): Promise<void> => {
-  try {
-    const parsed = forceChangePasswordSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0].message });
-      return;
-    }
+async function handleAuthenticatedPasswordUpdate(
+  req: AuthRequest,
+  res: Response,
+  options: { auditAction: 'FORCE_PASSWORD_CHANGE_COMPLETED' | 'PASSWORD_CHANGED'; samePasswordMessage: string },
+): Promise<void> {
+  const parsed = passwordChangeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0].message });
+    return;
+  }
 
-    const pwdProblem = validateOrgPassword(parsed.data.newPassword);
-    if (pwdProblem) {
-      res.status(400).json({ error: pwdProblem });
-      return;
-    }
+  const pwdProblem = validateOrgPassword(parsed.data.newPassword);
+  if (pwdProblem) {
+    res.status(400).json({ error: pwdProblem });
+    return;
+  }
 
-    const user = await prisma.user.findUnique({ where: { id: req.userId! } });
-    if (!user) {
-      res.status(404).json({ error: 'User not found' });
-      return;
-    }
+  const user = await prisma.user.findUnique({ where: { id: req.userId! } });
+  if (!user) {
+    res.status(404).json({ error: 'User not found' });
+    return;
+  }
 
-    const matchesCurrent = await bcrypt.compare(parsed.data.currentPassword, user.password);
-    if (!matchesCurrent) {
-      res.status(401).json({ error: 'Current password is incorrect' });
-      return;
-    }
+  const matchesCurrent = await bcrypt.compare(parsed.data.currentPassword, user.password);
+  if (!matchesCurrent) {
+    res.status(401).json({ error: 'Current password is incorrect' });
+    return;
+  }
 
-    if (parsed.data.currentPassword === parsed.data.newPassword) {
-      res.status(400).json({ error: 'New password must differ from temporary password' });
-      return;
-    }
+  if (parsed.data.currentPassword === parsed.data.newPassword) {
+    res.status(400).json({ error: options.samePasswordMessage });
+    return;
+  }
 
-    const hashedPassword = await bcrypt.hash(parsed.data.newPassword, 12);
-    const updated = await prisma.user.update({
+  const hashedPassword = await bcrypt.hash(parsed.data.newPassword, 12);
+  const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
+  const userAgent = (req.headers['user-agent'] || 'unknown').substring(0, 500);
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const now = new Date();
+    const saved = await tx.user.update({
       where: { id: user.id },
       data: {
         password: hashedPassword,
         mustChangePassword: false,
         tokenVersion: { increment: 1 },
-        updatedAt: new Date(),
+        updatedAt: now,
       },
     });
-
-    const token = signAccessToken({
-      id: updated.id,
-      tokenVersion: updated.tokenVersion,
-      orgId: req.orgId ?? null,
+    await tx.passwordResetToken.deleteMany({ where: { userId: user.id } });
+    await tx.auditLog.create({
+      data: {
+        adminId: user.id,
+        action: options.auditAction,
+        targetType: 'USER',
+        targetId: user.id,
+        details: JSON.stringify({ ip, userAgent: userAgent.substring(0, 200) }),
+      },
     });
-    res.cookie('token', token, COOKIE_OPTIONS);
+    return saved;
+  });
 
-    res.json({ success: true, mustChangePassword: false });
+  await cache.del(`pwd-temp-attempts:${user.id}`).catch(() => {});
+
+  const token = signAccessToken({
+    id: updated.id,
+    tokenVersion: updated.tokenVersion,
+    orgId: req.orgId ?? null,
+  });
+  res.cookie('token', token, COOKIE_OPTIONS);
+
+  res.json({ success: true, mustChangePassword: false });
+}
+
+// POST /api/auth/force-change-password — Required after temporary password or org-provisioned login
+router.post('/force-change-password', lockService.authRateLimit(), passwordChangeLimiter, authenticateAccountRecovery, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await handleAuthenticatedPasswordUpdate(req, res, {
+      auditAction: 'FORCE_PASSWORD_CHANGE_COMPLETED',
+      samePasswordMessage: 'New password must differ from temporary password',
+    });
   } catch (err: any) {
     logger.error('[Auth] Force change password error', { error: err?.message });
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
+// POST /api/auth/change-password — Authenticated password update from account security settings
+router.post('/change-password', lockService.authRateLimit(), passwordChangeLimiter, authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await handleAuthenticatedPasswordUpdate(req, res, {
+      auditAction: 'PASSWORD_CHANGED',
+      samePasswordMessage: 'New password must differ from your current password',
+    });
+  } catch (err: any) {
+    logger.error('[Auth] Change password error', { error: err?.message });
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 
 const loginSchema = z.object({
-  email: z.string().email('Invalid email address'),
-  password: z.string().min(1, 'Password is required'),
+  email: z.string().trim().email('Invalid email address'),
+  password: z.string().min(1, 'Password is required').max(128, 'Invalid email or password'),
 });
 
 // POST /api/auth/login
@@ -496,19 +696,26 @@ router.post('/login', lockService.authRateLimit(), async (req: Request, res: Res
       res.status(400).json({ error: parsed.error.issues[0].message });
       return;
     }
-    const { email, password } = parsed.data;
+    const normalizedEmail = parsed.data.email.trim().toLowerCase();
+    const { password } = parsed.data;
 
-    const user = await prisma.user.findUnique({
-      where: { email },
+    const user = await prisma.user.findFirst({
+      where: {
+        email: {
+          equals: normalizedEmail,
+          mode: 'insensitive',
+        },
+      },
       include: { orgMemberships: { take: 1, select: { id: true } } },
     });
     if (!user) {
+      await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
       res.status(401).json({ error: 'Invalid email or password' });
       return;
     }
 
-    const isValid = await bcrypt.compare(password, user.password);
-    if (!isValid) {
+    const pwdCheck = await verifyPasswordOrTemp(user, password);
+    if (!pwdCheck.matched) {
       res.status(401).json({ error: 'Invalid email or password' });
       return;
     }
@@ -517,19 +724,38 @@ router.post('/login', lockService.authRateLimit(), async (req: Request, res: Res
       return;
     }
 
-    const token = signAccessToken(user);
+    let activeUser = user;
+    if (pwdCheck.usedTempPassword) {
+      const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
+      const userAgent = (req.headers['user-agent'] || 'unknown').substring(0, 500);
+      const updatedUser = await activateTempPasswordSession({
+        userId: user.id,
+        tempRecordId: pwdCheck.tempRecordId,
+        tempHash: pwdCheck.tempHash,
+        ip,
+        userAgent,
+      });
+      if (!updatedUser) {
+        res.status(401).json({ error: 'Invalid email or password' });
+        return;
+      }
+      activeUser = { ...updatedUser, orgMemberships: user.orgMemberships };
+    }
+
+    const token = signAccessToken(activeUser);
     res.cookie('token', token, COOKIE_OPTIONS);
 
     res.json({
       user: {
-        id: user.id,
-        email: user.email,
-        fullName: user.fullName,
-        phoneNumber: user.phoneNumber,
-        avatarUrl: user.avatarUrl,
-        timezone: user.timezone,
-        role: user.role,
-        plan: user.plan || 'FREE',
+        id: activeUser.id,
+        email: activeUser.email,
+        fullName: activeUser.fullName,
+        phoneNumber: activeUser.phoneNumber,
+        avatarUrl: activeUser.avatarUrl,
+        timezone: activeUser.timezone,
+        role: activeUser.role,
+        plan: activeUser.plan || 'FREE',
+        mustChangePassword: Boolean(activeUser.mustChangePassword),
       },
     });
   } catch (err: any) {
@@ -540,7 +766,7 @@ router.post('/login', lockService.authRateLimit(), async (req: Request, res: Res
 
 // POST /api/auth/logout
 router.post('/logout', (_req: Request, res: Response): void => {
-  res.clearCookie('token', COOKIE_OPTIONS);
+  res.clearCookie('token', CLEAR_COOKIE_OPTIONS);
   res.json({ success: true, message: 'Logged out successfully' });
 });
 
@@ -686,11 +912,10 @@ router.patch('/profile', authenticate, async (req: AuthRequest, res: Response): 
   }
 });
 
-const RESET_TOKEN_EXPIRY_MS = 5 * 60 * 1000; // 5 minutes
 const EMAIL_COOLDOWN_SECONDS = 60;
 
 const forgotPasswordSchema = z.object({
-  email: z.string().email('Invalid email address'),
+  email: z.string().trim().email('Invalid email address'),
 });
 
 /**
@@ -701,9 +926,12 @@ function hashResetToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken).digest('hex');
 }
 
-// POST /api/auth/forgot-password
-router.post('/forgot-password', lockService.authRateLimit(), async (req: Request, res: Response): Promise<void> => {
-  const GENERIC_SUCCESS = { success: true, message: 'If an account exists, a reset link has been sent.' };
+// POST /api/auth/forgot-password — Issues a one-time temporary password via email
+router.post('/forgot-password', lockService.authRateLimit(), forgotPasswordLimiter, async (req: Request, res: Response): Promise<void> => {
+  const GENERIC_SUCCESS = {
+    success: true,
+    message: 'If an account exists, a temporary password has been sent to your email.',
+  };
   try {
     const parsed = forgotPasswordSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -731,6 +959,7 @@ router.post('/forgot-password', lockService.authRateLimit(), async (req: Request
           mode: 'insensitive',
         },
       },
+      include: { orgMemberships: { take: 1, select: { id: true } } },
     });
     if (!user || !canUseEmailPasswordReset(user)) {
       // H-5 fix: Anti-enumeration (also blocks reset emails for synthetic org-student accounts)
@@ -738,10 +967,11 @@ router.post('/forgot-password', lockService.authRateLimit(), async (req: Request
       return;
     }
 
-    // ── Generate Cryptographically Secure Token ─────────────────────────
-    const rawToken = crypto.randomBytes(32).toString('hex');
-    const tokenHash = hashResetToken(rawToken);
-    const expiresAt = new Date(Date.now() + RESET_TOKEN_EXPIRY_MS);
+    // ── Generate Cryptographically Secure Temporary Password ────────────
+    const tempPassword = generateTemporaryPassword(12);
+    const tempHash = await bcrypt.hash(tempPassword, 12);
+    const tokenHash = `${TEMP_PASSWORD_PREFIX}${tempHash}`;
+    const expiresAt = new Date(Date.now() + TEMP_PASSWORD_EXPIRY_MS);
 
     await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id}::uuid FOR UPDATE`;
@@ -751,13 +981,18 @@ router.post('/forgot-password', lockService.authRateLimit(), async (req: Request
       });
     });
 
-    // ── Set Email Cooldown ──────────────────────────────────────────────
+    // ── Set Email Cooldown & Reset Failed-Attempt Counter ───────────────
     await cache.setex(cooldownKey, EMAIL_COOLDOWN_SECONDS, '1');
+    await cache.del(`pwd-temp-attempts:${user.id}`).catch(() => {});
 
-    // ── Send Reset Email ────────────────────────────────────────────────
-    const appUrl = process.env.APP_URL || 'http://localhost:5173';
-    const resetUrl = `${appUrl}/reset-password?token=${rawToken}`;
-    const sent = await sendPasswordResetEmail(user.email, user.fullName, resetUrl, 5);
+    // ── Send Temporary Password Email ───────────────────────────────────
+    const sent = await sendTemporaryPasswordEmail({
+      to: user.email,
+      name: user.fullName,
+      tempPassword,
+      expiryMinutes: TEMP_PASSWORD_EXPIRY_MINUTES,
+      isOrgAccount: user.orgMemberships.length > 0,
+    });
     if (!sent) {
       await prisma.passwordResetToken.deleteMany({ where: { userId: user.id, tokenHash } });
       res.json(GENERIC_SUCCESS);
@@ -771,11 +1006,11 @@ router.post('/forgot-password', lockService.authRateLimit(), async (req: Request
         action: 'PASSWORD_RESET_REQUESTED',
         targetType: 'USER',
         targetId: user.id,
-        details: JSON.stringify({ ip, userAgent: userAgent.substring(0, 200) }),
+        details: JSON.stringify({ ip, userAgent: userAgent.substring(0, 200), method: 'temporary_password' }),
       },
     });
 
-    logger.info(`[Auth] Password reset requested for user ${user.id.substring(0, 8)}***`);
+    logger.info(`[Auth] Temporary password sent for user ${user.id.substring(0, 8)}***`);
     res.json(GENERIC_SUCCESS);
   } catch (err) {
     logger.error(`[Auth] Forgot password error: ${(err as Error)?.message}`);
@@ -785,7 +1020,7 @@ router.post('/forgot-password', lockService.authRateLimit(), async (req: Request
 
 const resetPasswordSchema = z.object({
   token: z.string().min(1, 'Reset token is required'),
-  password: z.string().min(8, 'Password must be at least 8 characters').regex(/[A-Z]/, 'Password must contain at least one uppercase letter').regex(/[0-9]/, 'Password must contain at least one number'),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(128, 'Password must be at most 128 characters').regex(/[A-Z]/, 'Password must contain at least one uppercase letter').regex(/[0-9]/, 'Password must contain at least one number'),
 });
 
 // POST /api/auth/reset-password
@@ -836,6 +1071,7 @@ router.post('/reset-password', lockService.authRateLimit(), async (req: Request,
         where: { id: resetRecord.userId },
         data: {
           password: hashedPassword,
+          mustChangePassword: false,
           tokenVersion: { increment: 1 }, // Invalidates all existing JWTs
           updatedAt: now,
         },
@@ -904,7 +1140,7 @@ router.delete('/account', authenticate, async (req: AuthRequest, res: Response):
     await prisma.user.delete({
       where: { id: req.userId! },
     });
-    res.clearCookie('token', COOKIE_OPTIONS);
+    res.clearCookie('token', CLEAR_COOKIE_OPTIONS);
     res.json({ success: true, message: 'Account deleted successfully' });
   } catch (err: any) {
     console.error('Delete account error:', err);

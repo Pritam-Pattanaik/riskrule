@@ -32,7 +32,7 @@ const MARKETS = ['F&O', 'NSE', 'BSE', 'MCX'];
 const VALID_TABS = ['brokers', 'rules', 'appearance', 'voice', 'notifications', 'billing', 'profile', 'security'] as const;
 
 export default function Settings() {
-  const { profile, signOut, updateProfile, deleteAccount } = useAuthStore();
+  const { profile, signOut, updateProfile, deleteAccount, changePassword } = useAuthStore();
   const { connections, fetchConnections, removeConnection, syncConnection, syncingBrokers, updateToken, isLoading: brokersLoading } = useBrokerStore();
   const { rules, fetchRules, saveRules } = useTradingRulesStore();
 
@@ -84,6 +84,12 @@ export default function Settings() {
   const [timezone, setTimezone] = useState(profile?.timezone || 'Asia/Kolkata');
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+
+  // Security password update state
+  const [currentPwd, setCurrentPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [isUpdatingPwd, setIsUpdatingPwd] = useState(false);
 
   useEffect(() => {
     if (profile) {
@@ -936,6 +942,91 @@ export default function Settings() {
       {/* TAB 4: SECURITY & DATA VAULT */}
       {activeTab === 'security' && (
         <div className="space-y-6 animate-fadeIn">
+          {/* Update Account Password Card */}
+          <div className="card p-6 space-y-5">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-accent/15 text-accent flex items-center justify-center shrink-0">
+                <Key size={20} />
+              </div>
+              <div>
+                <h4 className="font-display font-bold text-base text-primary">Update Account Password</h4>
+                <p className="text-xs text-tertiary">Change your current password to keep your workspace secure</p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (isUpdatingPwd) return;
+                if (!currentPwd || !newPwd || newPwd !== confirmPwd) {
+                  notify.error('Please check all password fields and ensure new passwords match.');
+                  return;
+                }
+                setIsUpdatingPwd(true);
+                try {
+                  const { error } = await changePassword(currentPwd, newPwd);
+                  if (error) throw new Error(error);
+                  setCurrentPwd('');
+                  setNewPwd('');
+                  setConfirmPwd('');
+                  notify.success('Password updated successfully.');
+                } catch (err: any) {
+                  notify.error(err.message || 'Failed to update password.');
+                } finally {
+                  setIsUpdatingPwd(false);
+                }
+              }}
+              className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end"
+            >
+              <div>
+                <label className="text-[11px] font-bold uppercase tracking-widest text-tertiary mb-1.5 block">Current Password</label>
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={currentPwd}
+                  onChange={e => setCurrentPwd(e.target.value)}
+                  placeholder="Enter current password"
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-bold uppercase tracking-widest text-tertiary mb-1.5 block">New Password</label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={newPwd}
+                  onChange={e => setNewPwd(e.target.value)}
+                  placeholder="8+ chars, 1 uppercase, 1 number"
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-bold uppercase tracking-widest text-tertiary mb-1.5 block">Confirm New Password</label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirmPwd}
+                  onChange={e => setConfirmPwd(e.target.value)}
+                  placeholder="Re-enter new password"
+                  className={inputCls}
+                />
+              </div>
+              <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-3 pt-1">
+                <p className="text-xs text-tertiary">
+                  Password must be 8+ characters with at least 1 uppercase letter and 1 number. Updating rotates active session tokens.
+                </p>
+                <Button
+                  type="submit"
+                  isLoading={isUpdatingPwd}
+                  disabled={isUpdatingPwd || !currentPwd || newPwd.length < 8 || !/[A-Z]/.test(newPwd) || !/[0-9]/.test(newPwd) || newPwd !== confirmPwd}
+                  className="h-10 px-6 font-bold text-xs"
+                >
+                  {!isUpdatingPwd && 'Update Password'}
+                </Button>
+              </div>
+            </form>
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             
             {/* Cryptographic Cloud Security Card */}
