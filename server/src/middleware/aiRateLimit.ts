@@ -73,7 +73,6 @@ export async function aiRateLimiter(req: AuthRequest, res: Response, next: NextF
     next();
   } catch (err: any) {
     logger.error(`[AIRateLimit] Error evaluating rate limits: ${err?.message}`);
-    // Fail open on unexpected error so service remains available
-    next();
+    res.status(503).json({ error: 'AI rate-limit service temporarily unavailable. Please retry shortly.' });
   }
 }

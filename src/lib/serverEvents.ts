@@ -1,4 +1,4 @@
-import { BASE_URL, getToken } from './api';
+import { BASE_URL } from './api';
 
 interface StreamHandlers {
   open: () => void;
@@ -11,11 +11,10 @@ export function openServerEvents(path: string, handlers: StreamHandlers): { clos
   let retry: ReturnType<typeof setTimeout> | undefined;
 
   async function connect() {
-    const token = getToken();
     let retryable = true;
     try {
       const res = await fetch(`${BASE_URL}${path}`, {
-        headers: { Accept: 'text/event-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        headers: { Accept: 'text/event-stream' },
         credentials: 'include',
         signal: controller.signal,
       });

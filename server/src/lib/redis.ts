@@ -3,11 +3,23 @@ import { logger } from './logger';
 
 const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379';
 
-// ─── In-Memory Cache Fallback ───────────────────────────────────────────────
+// ─── Bounded In-Memory Cache Fallback ─────────────────────────────────────────
+const MAX_MEMORY_CACHE_KEYS = 10_000;
 const memoryCache = new Map<string, { value: string; expiry: number | null }>();
 
 function setMemoryCache(key: string, value: string, ttlSec?: number) {
-  const expiry = ttlSec ? Date.now() + ttlSec * 1000 : null;
+  const now = Date.now();
+  if (!memoryCache.has(key) && memoryCache.size >= MAX_MEMORY_CACHE_KEYS) {
+    for (const [k, v] of memoryCache) {
+      if (v.expiry && now > v.expiry) memoryCache.delete(k);
+      if (memoryCache.size < MAX_MEMORY_CACHE_KEYS) break;
+    }
+    if (memoryCache.size >= MAX_MEMORY_CACHE_KEYS) {
+      const oldestKey = memoryCache.keys().next().value;
+      if (oldestKey) memoryCache.delete(oldestKey);
+    }
+  }
+  const expiry = ttlSec ? now + ttlSec * 1000 : null;
   memoryCache.set(key, { value, expiry });
 }
 

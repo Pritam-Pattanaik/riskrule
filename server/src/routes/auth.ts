@@ -110,7 +110,6 @@ const handleSignup = async (req: Request, res: Response): Promise<void> => {
     });
 
     res.status(201).json({
-      token,
       user: {
         id: newUser.id,
         email: newUser.email,
@@ -261,7 +260,6 @@ router.post('/org/signup', lockService.authRateLimit(), async (req: Request, res
     });
 
     res.status(201).json({
-      token,
       user: {
         id: owner.id,
         email: owner.email,
@@ -392,7 +390,6 @@ router.post('/org/login', lockService.authRateLimit(), async (req: Request, res:
     res.cookie('token', token, COOKIE_OPTIONS);
 
     res.json({
-      token,
       user: {
         id: member.user.id,
         email: member.user.isSyntheticEmail ? null : member.user.email,
@@ -478,7 +475,7 @@ router.post('/force-change-password', authenticateAccountRecovery, async (req: A
     });
     res.cookie('token', token, COOKIE_OPTIONS);
 
-    res.json({ success: true, token, mustChangePassword: false });
+    res.json({ success: true, mustChangePassword: false });
   } catch (err: any) {
     logger.error('[Auth] Force change password error', { error: err?.message });
     res.status(500).json({ error: 'Internal server error' });
@@ -524,7 +521,6 @@ router.post('/login', lockService.authRateLimit(), async (req: Request, res: Res
     res.cookie('token', token, COOKIE_OPTIONS);
 
     res.json({
-      token,
       user: {
         id: user.id,
         email: user.email,
@@ -604,7 +600,6 @@ router.get('/me', authenticateAccountRecovery, async (req: AuthRequest, res: Res
     }
 
     res.json({
-      token,
       user: {
         id: user.id,
         email: user.isSyntheticEmail ? null : user.email,
@@ -625,10 +620,31 @@ router.get('/me', authenticateAccountRecovery, async (req: AuthRequest, res: Res
   }
 });
 
+const updateProfileSchema = z.object({
+  fullName: z.string().trim().min(1, 'Full name is required').max(120).optional(),
+  avatarUrl: z
+    .string()
+    .trim()
+    .max(500)
+    .refine(
+      (val) => !val || val.startsWith('https://'),
+      'Avatar URL must start with https://',
+    )
+    .nullable()
+    .optional(),
+  timezone: z.string().trim().min(1).max(64).optional(),
+  phoneNumber: z.string().trim().max(20).nullable().optional(),
+});
+
 // PATCH /api/auth/profile
 router.patch('/profile', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { fullName, avatarUrl, timezone, phoneNumber } = req.body;
+    const parsed = updateProfileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0].message });
+      return;
+    }
+    const { fullName, avatarUrl, timezone, phoneNumber } = parsed.data;
     let normalizedPhone: string | null | undefined = undefined;
 
     if (phoneNumber !== undefined) {
@@ -646,9 +662,9 @@ router.patch('/profile', authenticate, async (req: AuthRequest, res: Response): 
     const updated = await prisma.user.update({
       where: { id: req.userId! },
       data: {
-        fullName,
-        avatarUrl,
-        timezone,
+        ...(fullName !== undefined ? { fullName } : {}),
+        ...(avatarUrl !== undefined ? { avatarUrl: avatarUrl || null } : {}),
+        ...(timezone !== undefined ? { timezone } : {}),
         ...(normalizedPhone !== undefined ? { phoneNumber: normalizedPhone } : {}),
         updatedAt: new Date(),
       },

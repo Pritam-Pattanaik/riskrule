@@ -4,7 +4,7 @@ import { useAuthStore } from '../../stores/authStore';
 import { Loader2 } from 'lucide-react';
 
 export default function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { session, user, organization, loading } = useAuthStore();
+  const { user, organization, loading } = useAuthStore();
   const location = useLocation();
 
   if (loading) {
@@ -15,7 +15,7 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
     );
   }
 
-  if (!session) {
+  if (!user) {
     const institute = /^\/(?:app\/org|org)(?:\/|$)/.test(location.pathname);
     return <Navigate to={institute ? '/org/login' : '/login'} state={{ from: location }} replace />;
   }

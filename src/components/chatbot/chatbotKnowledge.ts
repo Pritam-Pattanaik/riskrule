@@ -288,7 +288,7 @@ export const knowledgeBase: KnowledgeEntry[] = [
       '- **Allowed trading window** (e.g., `09:15` to `14:30`) & **allowed instruments**\n' +
       '- Plus custom rules in your own words\n\n' +
       'RiskRule flags the exact trade that crossed a limit and shows what every extra trade after it cost you.\n\n' +
-      '→ [See rulebook demo](/prop-traders)',
+      '→ [See prop trader rulebook](/prop-traders)',
     followUps: ['Is RiskRule good for prop/funded traders?', 'Show me pricing'],
     showInSuggestions: true,
   },

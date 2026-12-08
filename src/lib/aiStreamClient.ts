@@ -26,7 +26,6 @@ export async function streamAIInference({
   let accumulatedText = '';
   let completedMetadata: any = null;
   const baseUrl = endpoint.startsWith('/api') ? endpoint : `${BASE_URL}${endpoint}`;
-  const token = localStorage.getItem('token') || '';
   const csrf = await getCsrfToken();
 
   try {
@@ -36,7 +35,6 @@ export async function streamAIInference({
         'Content-Type': 'application/json',
         'x-requested-with': 'XMLHttpRequest',
         ...(csrf ? { 'CSRF-Token': csrf } : {}),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         'Accept': 'text/event-stream, application/json',
       },
       credentials: 'include',

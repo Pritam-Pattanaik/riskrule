@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { useReflectionStore } from '../../stores/reflectionStore';
+import { BASE_URL, getCsrfToken } from '../../lib/api';
 import { Button } from '../ui/Button';
 import { Brain, Calendar, Loader2 } from 'lucide-react';
 
 export default function WeeklyReflectionView() {
   const { weeklyReviews, fetchWeekly, loading } = useReflectionStore();
   const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   
   useEffect(() => {
     fetchWeekly();
@@ -13,13 +15,44 @@ export default function WeeklyReflectionView() {
 
   const handleGenerate = async () => {
     setGenerating(true);
-    // Real implementation would stream, but for simplicity we assume the endpoint handles it 
-    // or we can use the exact same AI stream logic used in AICoach.
-    // Given the prompt, let's keep it simple.
-    setTimeout(() => {
+    setError(null);
+    try {
+      const now = new Date();
+      const day = now.getDay();
+      const diffToMonday = day === 0 ? -6 : 1 - day;
+      const monday = new Date(now);
+      monday.setDate(now.getDate() + diffToMonday);
+      const weekOf = monday.toISOString().slice(0, 10);
+
+      const csrf = await getCsrfToken();
+      const res = await fetch(`${BASE_URL}/reflections/weekly/generate`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': csrf,
+        },
+        body: JSON.stringify({ weekOf }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Failed to generate weekly review');
+      }
+
+      const reader = res.body?.getReader();
+      if (reader) {
+        while (true) {
+          const { done } = await reader.read();
+          if (done) break;
+        }
+      }
+      await fetchWeekly();
+    } catch (err: any) {
+      setError(err?.message || 'Unable to generate review right now.');
+    } finally {
       setGenerating(false);
-      fetchWeekly(); // Refresh
-    }, 2000); // Mock generation time
+    }
   };
 
   if (loading) return <div className="flex justify-center p-10"><Loader2 className="animate-spin text-tertiary" /></div>;
@@ -36,6 +69,7 @@ export default function WeeklyReflectionView() {
           Generate Review
         </Button>
       </div>
+      {error && <p role="alert" className="text-sm text-loss">{error}</p>}
 
       <div className="space-y-6">
         {weeklyReviews.map(review => (

@@ -1,6 +1,7 @@
 import { prisma } from '../../../db';
 import { cache } from '../../redis';
 import { logger } from '../../logger';
+import { wrapUserData } from '../promptGuard';
 
 export interface AssembledUserProfile {
   rulesSerialized: string;
@@ -46,16 +47,17 @@ export class UserProfileAssembler {
         ruleItems.push(`• Max Loss Per Trade: ₹${rules.maxLossPerTrade.toString()}`);
       }
       if (rules.allowedMarkets && rules.allowedMarkets.length > 0) {
-        ruleItems.push(`• Allowed Markets: ${rules.allowedMarkets.join(', ')}`);
+        ruleItems.push(`• Allowed Markets: ${wrapUserData('allowed_markets', rules.allowedMarkets.join(', '), 120)}`);
       }
       if (rules.allowedInstruments && rules.allowedInstruments.length > 0) {
-        ruleItems.push(`• Allowed Instruments: ${rules.allowedInstruments.join(', ')}`);
+        ruleItems.push(`• Allowed Instruments: ${wrapUserData('allowed_instruments', rules.allowedInstruments.join(', '), 120)}`);
       }
       if ((rules as any).description) {
-        ruleItems.push(`• Trading Manifesto / Philosophy: ${(rules as any).description}`);
+        ruleItems.push(`• Trading Manifesto / Philosophy: ${wrapUserData('rule_manifesto', (rules as any).description, 300)}`);
       }
       if ((rules as any).customRules && (rules as any).customRules.length > 0) {
-        ruleItems.push(`• Core Discipline Commandments:\n  - ${(rules as any).customRules.join('\n  - ')}`);
+        const safeRules = (rules as any).customRules.slice(0, 10).map((r: string) => wrapUserData('custom_rule', r, 150));
+        ruleItems.push(`• Core Discipline Commandments:\n  - ${safeRules.join('\n  - ')}`);
       }
       if (ruleItems.length > 0) {
         rulesSerialized = ruleItems.join('\n');
@@ -64,12 +66,12 @@ export class UserProfileAssembler {
 
     // Format strategies
     const strategiesSerialized = strategies.length > 0
-      ? strategies.map(s => `• ${s.name}${s.description ? ` (${s.description})` : ''}${s.rules ? ` - Rules: ${s.rules}` : ''}`).join('\n')
+      ? strategies.map(s => `• ${wrapUserData('strategy_name', s.name, 80)}${s.description ? ` (${wrapUserData('strategy_desc', s.description, 200)})` : ''}${s.rules ? ` - Rules: ${wrapUserData('strategy_rules', s.rules, 200)}` : ''}`).join('\n')
       : 'No explicit strategies defined.';
 
     // Format goals
     const goalsSerialized = goals.length > 0
-      ? goals.map(g => `• [${g.type.toUpperCase()}] ${g.description}${g.target ? ` (Target: ${g.target})` : ''}`).join('\n')
+      ? goals.map(g => `• [${String(g.type || '').toUpperCase().slice(0, 20)}] ${wrapUserData('goal_desc', g.description, 200)}${g.target ? ` (Target: ${wrapUserData('goal_target', g.target, 80)})` : ''}`).join('\n')
       : 'No active accountability goals.';
 
     const result: AssembledUserProfile = {
