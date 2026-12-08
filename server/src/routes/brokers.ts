@@ -8,32 +8,53 @@ import { createNotification } from '../services/notificationService';
 import { flowDataWorker } from '../flow/workers/FlowDataWorker';
 import { decryptSecret, protectBrokerField } from '../lib/crypto';
 import { resolveEffectiveRulesForUser } from '../services/orgRuleService';
+import { logger } from '../lib/logger';
 
 const router = Router();
+
+const SAFE_BROKER_SELECT = {
+  id: true,
+  broker: true,
+  accountAlias: true,
+  clientId: true,
+  isActive: true,
+  lastSyncedAt: true,
+  createdAt: true,
+} as const;
+
+const LEGACY_BROKER_SELECT = {
+  id: true,
+  broker: true,
+  clientId: true,
+  isActive: true,
+  lastSyncedAt: true,
+  createdAt: true,
+} as const;
 
 // ─── GET /api/brokers ─────────────────────────────────────────────────────────
 router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
   try {
-    const brokers = await prisma.brokerConnection.findMany({
-      where: { userId: req.userId! },
-      select: {
-        id: true,
-        broker: true,
-        accountAlias: true,
-        clientId: true,
-        isActive: true,
-        lastSyncedAt: true,
-        createdAt: true,
-        // Never expose secrets to the client
-        accessToken: false,
-        refreshToken: false,
-        apiKey: false,
-        apiSecret: false,
-        metadata: false,
-      },
-    });
+    let brokers;
+    try {
+      brokers = await prisma.brokerConnection.findMany({
+        where: { userId: req.userId! },
+        select: SAFE_BROKER_SELECT,
+      });
+    } catch (err: any) {
+      if (err?.code === 'P2022') {
+        logger.warn('[Brokers] Falling back to legacy select (missing column)', { message: err?.message });
+        const legacy = await prisma.brokerConnection.findMany({
+          where: { userId: req.userId! },
+          select: LEGACY_BROKER_SELECT,
+        });
+        brokers = legacy.map((b) => ({ ...b, accountAlias: null }));
+      } else {
+        throw err;
+      }
+    }
     res.json(brokers);
   } catch (err: any) {
+    logger.error('[Brokers] Failed to fetch brokers', { code: err?.code, message: err?.message });
     res.status(500).json({ error: 'Failed to fetch brokers' });
   }
 });
