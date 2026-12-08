@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Shield, LogOut, Trash2, RefreshCw, BookOpen,
+  Shield, LogOut, Trash2, RefreshCw, BookOpen, AlertTriangle,
   Check, Key, Link2, User, Target, ChevronDown, Lock, Download,
   Bell, Sparkles, Server, Cpu, Clock, Plus, Search, Star,
   ListChecks, FileText, CheckCircle2, Info, X, Compass, Lightbulb, Eye
@@ -33,7 +33,7 @@ const VALID_TABS = ['brokers', 'rules', 'appearance', 'voice', 'notifications', 
 
 export default function Settings() {
   const { profile, signOut, updateProfile, deleteAccount, changePassword } = useAuthStore();
-  const { connections, fetchConnections, removeConnection, syncConnection, syncingBrokers, updateToken, isLoading: brokersLoading } = useBrokerStore();
+  const { connections, fetchConnections, removeConnection, syncConnection, syncingBrokers, updateToken, isLoading: brokersLoading, error: brokersError } = useBrokerStore();
   const { rules, fetchRules, saveRules } = useTradingRulesStore();
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -361,9 +361,32 @@ export default function Settings() {
           
           {/* Broker Connections Directory */}
           <div className="space-y-4">
+            {brokersError && connections.length > 0 && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger/5 px-4 py-3 text-sm text-danger">
+                <span>{brokersError}</span>
+                <Button variant="secondary" size="sm" onClick={() => fetchConnections()} className="gap-1.5">
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Retry
+                </Button>
+              </div>
+            )}
             {brokersLoading ? (
               <div className="p-12 text-center text-tertiary font-mono text-sm animate-pulse">
                 Auditing institutional broker vaults...
+              </div>
+            ) : brokersError && connections.length === 0 ? (
+              <div role="alert" className="p-8 rounded-3xl border border-danger/30 bg-danger/5 text-center space-y-4">
+                <div className="w-12 h-12 rounded-2xl bg-danger/10 border border-danger/20 text-danger flex items-center justify-center mx-auto">
+                  <AlertTriangle size={24} aria-hidden="true" />
+                </div>
+                <div className="max-w-md mx-auto space-y-1">
+                  <h4 className="font-display font-bold text-base text-primary">Unable to Load Broker Connections</h4>
+                  <p className="text-xs text-secondary leading-relaxed">{brokersError}</p>
+                </div>
+                <Button variant="secondary" onClick={() => fetchConnections()} className="gap-2">
+                  <RefreshCw size={15} aria-hidden="true" />
+                  Retry
+                </Button>
               </div>
             ) : connections.length > 0 ? (
               <div className="grid grid-cols-1 gap-5">

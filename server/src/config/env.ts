@@ -144,7 +144,9 @@ export function loadConfig(
       throw new ConfigError('BROKER_ENCRYPTION_KEY must be different from JWT_SECRET and CSRF_SECRET.');
     }
   } else {
-    warn('[config] BROKER_ENCRYPTION_KEY is not set — broker credential encryption will fail closed until configured.');
+    warn(
+      '[config] BROKER_ENCRYPTION_KEY is not set — broker credential encryption will fail closed (HTTP 503 on POST/PATCH/encrypted sync) in production until configured.',
+    );
   }
 
   return {

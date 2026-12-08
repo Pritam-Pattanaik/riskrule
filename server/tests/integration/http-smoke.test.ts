@@ -324,3 +324,34 @@ test('POST /api/brokers/sync/:broker survives notification errors and releases l
   assert.equal(syncReauth.status, 401);
   assert.equal((await syncReauth.json()).needsReauth, true);
 });
+
+test('POST /api/brokers/sync/:broker returns 400 when stored credential was encrypted with another key', async (t) => {
+  const { encryptSecret } = await import('../../src/lib/crypto');
+  const otherKey = randomBytes(48).toString('base64url');
+  const encryptedWithOtherKey = encryptSecret('dhan-secret-token', otherKey);
+
+  stubPrisma(t, prisma.user, 'findUnique', async () => ({
+    id: userId, tokenVersion: 1, role: 'USER', plan: 'FREE', mustChangePassword: false, orgMemberships: [],
+  }));
+  stubPrisma(t, prisma.brokerConnection, 'findFirst', async () => ({
+    id: 'b-1', userId, broker: 'dhan', clientId: 'CL-1', apiKey: encryptedWithOtherKey,
+    apiSecret: null, accessToken: null, refreshToken: null, metadata: null, lastSyncedAt: null,
+  }));
+  stubPrisma(t, prisma.tradingRule, 'findUnique', async () => null);
+  stubPrisma(t, prisma.notification, 'create', async () => ({ id: 'n-1' }));
+
+  const csrf = await fetch(`${baseUrl}/auth/csrf`);
+  const { csrfToken } = await csrf.json();
+  const cookie = csrf.headers.getSetCookie().map((h) => h.split(';')[0]).join('; ');
+  const headers = {
+    authorization: `Bearer ${signAccessToken({ id: userId, tokenVersion: 1 })}`,
+    'content-type': 'application/json',
+    'csrf-token': csrfToken,
+    cookie,
+  };
+
+  const res = await fetch(`${baseUrl}/brokers/sync/dhan`, { method: 'POST', headers, body: '{}' });
+  assert.equal(res.status, 400);
+  const body = await res.json();
+  assert.match(body.error, /Stored broker credentials could not be read/i);
+});

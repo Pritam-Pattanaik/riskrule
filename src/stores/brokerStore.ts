@@ -60,7 +60,18 @@ export const useBrokerStore = create<BrokerStore>((set, get) => ({
         ...(state.loadedFor !== owner ? { connections: [], loadedFor: null } : {}),
       }));
       try {
-        const rawData = await api.get<any[]>('/brokers');
+        let rawData: any[];
+        try {
+          rawData = await api.get<any[]>('/brokers');
+        } catch (firstErr: any) {
+          if (firstErr?.status === 503) {
+            await new Promise(resolve => setTimeout(resolve, 800));
+            if (useAuthStore.getState().user?.id !== owner) return;
+            rawData = await api.get<any[]>('/brokers');
+          } else {
+            throw firstErr;
+          }
+        }
         if (useAuthStore.getState().user?.id !== owner) return;
         // Enrich raw database connections into institutional multi-account BMS states
         const enriched: BrokerConnection[] = (rawData || []).map((raw: any) => {

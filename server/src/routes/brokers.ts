@@ -24,6 +24,15 @@ function isMissingEncryptionKeyError(err: any): boolean {
   return typeof err?.message === 'string' && err.message.includes('BROKER_ENCRYPTION_KEY');
 }
 
+function isInvalidEncryptedCredentialError(err: any): boolean {
+  const msg = typeof err?.message === 'string' ? err.message : '';
+  return (
+    msg.includes('Malformed encrypted credential') ||
+    msg.includes('unable to authenticate data') ||
+    msg.includes('Invalid authentication tag')
+  );
+}
+
 const SAFE_BROKER_SELECT = {
   id: true,
   broker: true,
@@ -453,7 +462,7 @@ router.post('/sync/:broker', authenticate, brokerRateLimiter, async (req: AuthRe
     if (isMissingEncryptionKeyError(err)) {
       return res.status(503).json({ error: 'Broker credential encryption is not configured on the server.' });
     }
-    if (typeof err?.message === 'string' && err.message.includes('Malformed encrypted credential')) {
+    if (isInvalidEncryptedCredentialError(err)) {
       return res.status(400).json({ error: 'Stored broker credentials could not be read. Please reconnect this broker.' });
     }
     res.status(500).json({ error: err.message || 'Failed to sync trades' });
