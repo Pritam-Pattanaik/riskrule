@@ -67,6 +67,8 @@ function activeTradeScope() {
   return user ? `${user.id}:${organization?.id ?? ''}` : null;
 }
 
+let pendingTradesFetch: { owner: string; promise: Promise<void> } | null = null;
+
 export const useTradeStore = create<TradeState>((set) => ({
   trades: [],
   loadedFor: null,
@@ -77,22 +79,35 @@ export const useTradeStore = create<TradeState>((set) => ({
   fetchTrades: async () => {
     const owner = useAuthStore.getState().user?.id;
     if (!owner) return;
-    set(state => ({
-      loading: true, error: null,
-      ...(state.loadedFor === owner ? {} : { trades: [], dailySummaries: {}, loadedFor: null }),
-    }));
-    try {
-      const [raw, summaries] = await Promise.all([
-        api.get<any[]>('/trades'),
-        api.get<Record<string, any>>('/trades/summary/daily').catch(() => ({}))
-      ]);
-      if (useAuthStore.getState().user?.id !== owner) return;
-      set({ loadedFor: owner, trades: raw.map(normalize), dailySummaries: summaries, loading: false });
-    } catch (err: any) {
-      if (useAuthStore.getState().user?.id !== owner) return;
-      console.error('fetchTrades error:', err);
-      set({ loadedFor: owner, error: err.message, loading: false });
+    if (pendingTradesFetch?.owner === owner) {
+      return pendingTradesFetch.promise;
     }
+
+    const run = (async () => {
+      set(state => ({
+        loading: true, error: null,
+        ...(state.loadedFor === owner ? {} : { trades: [], dailySummaries: {}, loadedFor: null }),
+      }));
+      try {
+        const [raw, summaries] = await Promise.all([
+          api.get<any[]>('/trades'),
+          api.get<Record<string, any>>('/trades/summary/daily').catch(() => ({}))
+        ]);
+        if (useAuthStore.getState().user?.id !== owner) return;
+        set({ loadedFor: owner, trades: raw.map(normalize), dailySummaries: summaries, loading: false });
+      } catch (err: any) {
+        if (useAuthStore.getState().user?.id !== owner) return;
+        console.error('fetchTrades error:', err);
+        set({ loadedFor: owner, error: err.message, loading: false });
+      } finally {
+        if (pendingTradesFetch?.owner === owner) {
+          pendingTradesFetch = null;
+        }
+      }
+    })();
+
+    pendingTradesFetch = { owner, promise: run };
+    return run;
   },
 
   addTrade: async (tradeData) => {

@@ -42,10 +42,10 @@ export async function getCsrfToken(): Promise<string> {
   return pending;
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(options.method || 'GET');
+async function request<T>(path: string, options: RequestInit = {}, retriedCsrf = false): Promise<T> {
+  const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes((options.method || 'GET').toUpperCase());
   let csrf = '';
-  
+
   if (isMutation) {
     csrf = await getCsrfToken();
     if (!csrf) throw new Error('Could not verify your session. Try again.');
@@ -66,7 +66,12 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   if (!res.ok) {
     const errData = await res.json().catch(() => ({ error: res.statusText }));
-    if (errData.code === 'INVALID_CSRF_TOKEN') clearCsrfToken();
+    if (errData.code === 'INVALID_CSRF_TOKEN') {
+      clearCsrfToken();
+      if (isMutation && !retriedCsrf) {
+        return request<T>(path, options, true);
+      }
+    }
     const error: any = new Error(errData.error || `HTTP ${res.status}`);
     error.status = res.status;
     error.code = errData.code;

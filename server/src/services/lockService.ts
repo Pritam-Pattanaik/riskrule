@@ -34,9 +34,12 @@ class LockService {
 
   public async acquireSyncLock(key: string): Promise<boolean> {
     try {
-      // Redis SET NX PX — atomic acquire + expiry
-      const result = await redis.set(`lock:${key}`, '1', 'PX', this.lockTimeoutMs, 'NX');
-      return result === 'OK';
+      if (redis.status === 'ready') {
+        // Redis SET NX PX — atomic acquire + expiry
+        const result = await redis.set(`lock:${key}`, '1', 'PX', this.lockTimeoutMs, 'NX');
+        return result === 'OK';
+      }
+      throw new Error('Redis not ready');
     } catch {
       // Redis unavailable — fall back to in-memory lock
       const now = Date.now();
@@ -51,7 +54,11 @@ class LockService {
 
   public async releaseSyncLock(key: string): Promise<void> {
     try {
-      await redis.del(`lock:${key}`);
+      if (redis.status === 'ready') {
+        await redis.del(`lock:${key}`);
+        return;
+      }
+      throw new Error('Redis not ready');
     } catch {
       this.syncLocks.delete(key);
     }

@@ -77,6 +77,9 @@ export class FlowDataWorker {
   }
 
   public async reloadProvider(): Promise<boolean> {
+    if (!this.isRunning && !this.provider) {
+      return false;
+    }
     if (!this.provider) {
       this.provider = new DhanOptionsProvider();
       this.provider.onTick(async (tick) => {
@@ -103,10 +106,12 @@ export class FlowDataWorker {
   }
 
   async stop(): Promise<void> {
-    if (!this.isRunning) return;
+    const hadProvider = Boolean(this.provider);
+    if (!this.isRunning && !hadProvider) return;
     this.isRunning = false;
     try {
       await this.provider?.disconnect();
+      this.provider = null;
       logger.info('[FlowDataWorker] Stopped');
     } catch (err) {
       logger.error('[FlowDataWorker] Error during stop:', err);
