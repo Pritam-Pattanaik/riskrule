@@ -192,3 +192,34 @@ test('academy owners can replace assignments as one scoped operation', async (t)
   assert.equal((await replace()).status, 403);
   assert.equal(transaction.mock.callCount(), 1);
 });
+
+test('GET /api/brokers omits credential fields and falls back gracefully on P2022', async (t) => {
+  stubPrisma(t, prisma.user, 'findUnique', async () => ({
+    id: userId, tokenVersion: 1, role: 'USER', plan: 'FREE', mustChangePassword: false, orgMemberships: [],
+  }));
+  let simulateMissingColumn = true;
+  const findManyStub = stubPrisma(t, prisma.brokerConnection, 'findMany', async (args: any) => {
+    assert.equal(Object.hasOwn(args.select, 'apiKey'), false);
+    assert.equal(Object.hasOwn(args.select, 'apiSecret'), false);
+    assert.equal(Object.hasOwn(args.select, 'accessToken'), false);
+    assert.equal(Object.hasOwn(args.select, 'refreshToken'), false);
+    assert.equal(Object.hasOwn(args.select, 'metadata'), false);
+    if (simulateMissingColumn && args.select.accountAlias) {
+      const err: any = new Error('The column `broker_connections.account_alias` does not exist');
+      err.code = 'P2022';
+      throw err;
+    }
+    return [{ id: 'b-1', broker: 'dhan', clientId: 'CL1', isActive: true, lastSyncedAt: null, createdAt: null }];
+  });
+
+  const headers = { authorization: `Bearer ${signAccessToken({ id: userId, tokenVersion: 1 })}` };
+  const res = await fetch(`${baseUrl}/brokers`, { headers });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body[0].broker, 'dhan');
+  assert.equal(body[0].accountAlias, null);
+  assert.equal(findManyStub.mock.callCount(), 2);
+
+  simulateMissingColumn = false;
+  assert.equal((await fetch(`${baseUrl}/brokers`, { headers })).status, 200);
+});
