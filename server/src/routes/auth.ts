@@ -7,6 +7,7 @@ import { prisma } from '../db';
 import { authenticate, authenticateAccountRecovery, AuthRequest } from '../middleware/auth';
 import { lockService } from '../services/lockService';
 import { dispatchWelcomeEmailOnSignup, sendTemporaryPasswordEmail } from '../services/emailService';
+import { emitCrmEvent } from '../services/crmWebhook';
 import { logger } from '../lib/logger';
 import { cache } from '../lib/redis';
 import { isValidEmailFormat, isDisposableEmail } from '../lib/disposableEmail';
@@ -245,6 +246,19 @@ const handleSignup = async (req: Request, res: Response): Promise<void> => {
       isSyntheticEmail: false,
     });
 
+    void emitCrmEvent(
+      {
+        event: 'user.registered',
+        userId: newUser.id,
+        name: newUser.fullName || newUser.email,
+        email: newUser.email,
+        phone: newUser.phoneNumber || '',
+        role: newUser.role || 'USER',
+        referralCode: incomingRef || '',
+      },
+      `signup:${newUser.id}`,
+    );
+
     res.status(201).json({
       user: {
         id: newUser.id,
@@ -395,6 +409,16 @@ router.post('/org/signup', lockService.authRateLimit(), async (req: Request, res
         orgCode: organization.orgCode,
       },
     });
+
+    void emitCrmEvent(
+      {
+        event: 'org.created',
+        organizationId: organization.id,
+        organizationName: organization.name,
+        orgCode: organization.orgCode,
+      },
+      `org:${organization.id}`,
+    );
 
     res.status(201).json({
       user: {

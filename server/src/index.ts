@@ -49,6 +49,7 @@ import publicChatRoutes from './routes/publicChat';
 import orgVaultRoutes from './routes/orgVault';
 import orgRoutes from './routes/org';
 import mentorReviewRoutes from './routes/mentorReviews';
+import supportRoutes from './routes/support';
 import { startNewsEngine, stopNewsEngine } from './news-engine';
 import { marketWorker } from './services/MarketWorker';
 import { flowDataWorker } from './flow/workers/FlowDataWorker';
@@ -189,6 +190,7 @@ app.use('/api/public-chat', publicChatRoutes);
 app.use('/api/org/vault', orgVaultRoutes);
 app.use('/api/org', orgRoutes);
 app.use('/api/mentor-reviews', mentorReviewRoutes);
+app.use('/api/support', supportRoutes);
 
 // Global Error Handler (catches CSRF errors and unhandled exceptions)
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

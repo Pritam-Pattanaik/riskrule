@@ -20,6 +20,7 @@ import {
   expireLapsedOrgSubscriptions,
 } from '../services/billing';
 import { config } from '../config/env';
+import { emitCrmEvent } from '../services/crmWebhook';
 import { requireOrgRoles } from '../middleware/orgAccess';
 import {
   ORG_PLAN_CONFIG,
@@ -470,6 +471,7 @@ router.post('/cancel', authenticate, async (req: AuthRequest, res: Response): Pr
     }
 
     logger.info(`[Payment] Subscription cancelled: user=${userId}`);
+    void emitCrmEvent({ event: 'subscription.cancelled', userId });
 
     res.json({ success: true, message: 'Subscription cancelled successfully', plan: 'FREE' });
   } catch (err: any) {

@@ -11,6 +11,7 @@ import { resolveEffectiveRulesForUser } from '../services/orgRuleService';
 import { logger } from '../lib/logger';
 import { ContextService } from '../lib/ai/ContextService';
 import { CoachMemoryWriter } from '../services/CoachMemoryWriter';
+import { emitCrmEvent } from '../services/crmWebhook';
 
 const router = Router();
 
@@ -166,6 +167,7 @@ router.post('/', authenticate, brokerRateLimiter, async (req: AuthRequest, res: 
       if (broker === 'dhan') {
         flowDataWorker.reloadProvider().catch(err => logger.warn('[Brokers] Flow provider reload error', { message: err?.message }));
       }
+      void emitCrmEvent({ event: 'broker.connected', userId: req.userId, broker, connectedAt: new Date().toISOString() });
       return res.json(updated);
     } else {
       let inserted;
@@ -189,6 +191,7 @@ router.post('/', authenticate, brokerRateLimiter, async (req: AuthRequest, res: 
       if (broker === 'dhan') {
         flowDataWorker.reloadProvider().catch(err => logger.warn('[Brokers] Flow provider reload error', { message: err?.message }));
       }
+      void emitCrmEvent({ event: 'broker.connected', userId: req.userId, broker, connectedAt: new Date().toISOString() });
       return res.status(201).json(inserted);
     }
   } catch (err: any) {
@@ -211,6 +214,7 @@ router.delete('/:broker', authenticate, async (req: AuthRequest, res: Response) 
     if (broker === 'dhan') {
       flowDataWorker.reloadProvider().catch(err => logger.warn('[Brokers] Flow provider reload error', { message: err?.message }));
     }
+    void emitCrmEvent({ event: 'broker.disconnected', userId: req.userId, broker });
     res.json({ success: true });
   } catch (err: any) {
     logger.error('[Brokers] Delete error', { code: err?.code, message: err?.message });
@@ -239,6 +243,7 @@ router.patch('/:broker/token', authenticate, async (req: AuthRequest, res: Respo
     if (broker === 'dhan') {
       flowDataWorker.reloadProvider().catch(err => logger.warn('[Brokers] Flow provider reload error', { message: err?.message }));
     }
+    void emitCrmEvent({ event: 'broker.disconnected', userId: req.userId, broker });
     res.json({ success: true });
   } catch (err: any) {
     logger.error('[Brokers] Token update error', { code: err?.code, message: err?.message });
@@ -458,6 +463,12 @@ router.post('/sync/:broker', authenticate, brokerRateLimiter, async (req: AuthRe
       title:  'Trade Sync Failed',
       description: `Failed to sync from ${broker.toUpperCase()}: ${err.message}`,
       category: 'Trading', priority: 'Critical', actionLabel: 'Retry Sync',
+    });
+    void emitCrmEvent({
+      event: 'broker.sync_failed',
+      userId: req.userId,
+      broker,
+      reason: String(err?.message || 'Broker synchronization failed.'),
     });
     if (isMissingEncryptionKeyError(err)) {
       return res.status(503).json({ error: 'Broker credential encryption is not configured on the server.' });

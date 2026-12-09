@@ -2,6 +2,7 @@ import { prisma } from '../db';
 import { logger } from '../lib/logger';
 import { creditAffiliateReward } from './affiliateRewards';
 import { computeOrgEntitlements, isValidOrgPlanType, ORG_PLAN_CONFIG } from '../lib/orgBilling';
+import { emitCrmEvent } from './crmWebhook';
 
 /**
  * Billing service: the ONLY place allowed to mutate a user's subscription plan.
@@ -111,6 +112,18 @@ export async function settleCapturedPayment(params: SettleParams): Promise<Settl
 
   logger.info(
     `[Billing] Activated: user=${settled.userId}, plan=${settled.planType}, amountPaise=${settled.amount}, payment=${params.razorpayPaymentId}, source=${params.source}`,
+  );
+  void emitCrmEvent(
+    {
+      event: 'payment.captured',
+      userId: settled.userId,
+      razorpayPaymentId: params.razorpayPaymentId,
+      razorpayOrderId: settled.razorpayOrderId || '',
+      planCode: settled.planType,
+      billingCycle: settled.billingCycle,
+      amountInr: Number(settled.amount || 0) / 100,
+    },
+    `pay:${params.razorpayPaymentId || settled.id}`,
   );
   return { activated: true, planType: settled.planType, userId: settled.userId };
 }
@@ -303,6 +316,17 @@ export async function settleOrgCapturedPayment(params: SettleOrgParams): Promise
 
   if (settled.requiresReview) {
     logger.warn(`[Billing] Captured organization payment ${params.orgPaymentId} needs review`);
+  }
+  if (settled.activated && settled.organizationId) {
+    void emitCrmEvent(
+      {
+        event: 'org.payment_captured',
+        organizationId: settled.organizationId,
+        razorpayPaymentId: params.razorpayPaymentId,
+        planType: settled.planType || '',
+      },
+      `orgpay:${params.razorpayPaymentId || params.orgPaymentId}`,
+    );
   }
   return settled;
 }
