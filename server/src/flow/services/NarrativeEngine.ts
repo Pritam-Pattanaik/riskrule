@@ -16,15 +16,13 @@
  * - LLM response is validated against schema before return
  */
 
-import Groq from 'groq-sdk';
 import { logger } from '../../lib/logger';
 import { redis } from '../../lib/redis';
 import { FlowIntelligence } from './SignalEngine';
+import { getAIProviderForTask, isAnyAIProviderConfigured } from '../../lib/ai/providerFactory';
+import { AIRouter } from '../../lib/ai/AIRouter';
 
-const PRIMARY_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
-const FALLBACK_MODEL = 'qwen/qwen3.6-27b';
-
-// Circuit breaker to prevent 429 rate-limit flood on Groq free tier
+// Circuit breaker to prevent repeated rate-limit flood
 let circuitBreakerUntil = 0;
 let lastRateLimitWarning = 0;
 
@@ -91,17 +89,17 @@ export class NarrativeEngine {
       };
     }
 
-    // ── Groq API check ──────────────────────────────────────────────────────
-    if (!process.env.GROQ_API_KEY) {
-      logger.warn('[NarrativeEngine] GROQ_API_KEY not set — returning structured signal summary');
+    // ── AI provider check ───────────────────────────────────────────────────
+    if (!isAnyAIProviderConfigured()) {
+      logger.warn('[NarrativeEngine] No AI provider key configured — returning structured signal summary');
       return this.buildFallbackNarrative(intelligence);
     }
 
-    // ── Circuit Breaker check for Groq rate limits (429) ────────────────────
+    // ── Circuit Breaker check for rate limits (429) ─────────────────────────
     if (Date.now() < circuitBreakerUntil) {
       if (Date.now() - lastRateLimitWarning > 60_000) {
         const remainingSec = Math.max(1, Math.round((circuitBreakerUntil - Date.now()) / 1000));
-        logger.warn(`[NarrativeEngine] Groq rate-limit circuit breaker active (${remainingSec}s remaining) — serving deterministic fallback narrative`);
+        logger.warn(`[NarrativeEngine] AI rate-limit circuit breaker active (${remainingSec}s remaining) — serving deterministic fallback narrative`);
         lastRateLimitWarning = Date.now();
       }
       return this.buildFallbackNarrative(intelligence);
@@ -158,47 +156,22 @@ export class NarrativeEngine {
     };
 
     try {
-      const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
-
-      let completion: any;
-      try {
-        completion = await groq.chat.completions.create({
-          model:    PRIMARY_MODEL,
-          messages: [
-            { role: 'system', content: SYSTEM_PROMPT },
-            { role: 'user',   content: JSON.stringify(flowSummary) },
-          ],
-          temperature:     0.1,
-          max_tokens:      350,
-          response_format: { type: 'json_object' },
-        });
-      } catch (primaryErr: any) {
-        // If primary model failed (e.g. rate limit / model unavailable), try lightweight fallback model
-        if (primaryErr?.status === 429 || primaryErr?.message?.includes('429')) {
-          throw primaryErr; // let outer catch trigger circuit breaker
-        }
-        logger.warn(`[NarrativeEngine] Primary model (${PRIMARY_MODEL}) failed: ${primaryErr.message}. Trying ${FALLBACK_MODEL}`);
-        completion = await groq.chat.completions.create({
-          model:    FALLBACK_MODEL,
-          messages: [
-            { role: 'system', content: SYSTEM_PROMPT },
-            { role: 'user',   content: JSON.stringify(flowSummary) },
-          ],
-          temperature:     0.1,
-          max_tokens:      350,
-          response_format: { type: 'json_object' },
-        });
-      }
-
-      const raw = completion?.choices?.[0]?.message?.content;
-      if (!raw) throw new Error('Empty LLM response');
-
-      const parsed = JSON.parse(raw);
+      const { provider, tier, decision } = getAIProviderForTask({ taskType: 'option_chain_analysis' });
+      const start = Date.now();
+      const parsed = await provider.generateJSON(
+        [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: JSON.stringify(flowSummary) },
+        ],
+        { tier, temperature: 0.1, maxTokens: 450, timeoutMs: 12_000, taskType: 'option_chain_analysis' },
+      );
 
       // ── Validate schema ───────────────────────────────────────────────────
-      if (!parsed.headline || typeof parsed.headline !== 'string') {
+      if (!parsed?.headline || typeof parsed.headline !== 'string') {
         throw new Error('Invalid LLM response schema — missing headline');
       }
+
+      AIRouter.logDecision(decision, { latencyMs: Date.now() - start, success: true });
 
       const result: FlowNarrativeData = {
         headline:      String(parsed.headline).slice(0, 200),
@@ -226,9 +199,9 @@ export class NarrativeEngine {
     } catch (error: any) {
       const is429 = error?.status === 429 || error?.message?.includes('429') || error?.message?.includes('Rate limit');
       if (is429) {
-        // Cooldown for 5 minutes so we don't spam Groq API every 10 seconds
-        circuitBreakerUntil = Date.now() + 5 * 60 * 1000;
-        logger.warn(`[NarrativeEngine] Groq 429 rate limit exceeded. Circuit breaker active for 5m. Serving deterministic signal narrative.`);
+        // Cooldown for 2 minutes so we don't spam the API every 10 seconds
+        circuitBreakerUntil = Date.now() + 2 * 60 * 1000;
+        logger.warn(`[NarrativeEngine] AI 429 rate limit exceeded. Circuit breaker active for 2m. Serving deterministic signal narrative.`);
       } else {
         logger.error(`[NarrativeEngine] LLM call failed: ${error.message}`);
       }

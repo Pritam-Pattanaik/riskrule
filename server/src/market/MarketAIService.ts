@@ -1,18 +1,17 @@
 /**
- * MarketAIService — AI-Powered Market Summary via Groq
+ * MarketAIService — AI-Powered Market Summary via AIRouter (Nemotron Deep + Fallback)
  *
  * Workflow:
  * 1. Collect live MarketQuotes from MarketDataService
  * 2. Collect recent NewsArticles from YahooNewsService
  * 3. Build structured context string
- * 4. Call Groq openai/gpt-oss-20b
- * 5. Stream response to client via SSE
+ * 4. Call routed AI provider (Nemotron deep tier)
+ * 5. Stream or cache structured response to client
  *
  * Compliance: All responses include SEBI educational disclaimer.
- * Groq NEVER fetches market data directly — all context is pre-built here.
+ * AI NEVER fetches market data directly — all context is pre-built here.
  */
 
-import Groq from 'groq-sdk';
 import { marketDataService } from './MarketDataService';
 import { yahooNewsService } from './YahooNewsService';
 import { logger } from '../lib/logger';
@@ -20,19 +19,12 @@ import { EDUCATIONAL_DISCLAIMER } from '../news-engine/config';
 import { MarketQuote, NewsArticle, MarketSentiment } from './types';
 import type { Response } from 'express';
 import { cache } from '../lib/redis';
+import { getAIProviderForTask, isAnyAIProviderConfigured } from '../lib/ai/providerFactory';
+import { AIRouter } from '../lib/ai/AIRouter';
 
-let groqInstance: Groq | null = null;
-function getGroq(): Groq {
-  if (!groqInstance) {
-    groqInstance = new Groq({ apiKey: process.env.GROQ_API_KEY });
-  }
-  return groqInstance;
-}
-const MODEL = 'openai/gpt-oss-20b';
-
-// Circuit breaker for Groq rate limits (200K TPD budget)
+// Circuit breaker for repeated AI summary failures
 let marketAiCbUntil = 0;
-const MARKET_AI_CB_MS = 5 * 60 * 1000; // 5-minute cooldown
+const MARKET_AI_CB_MS = 2 * 60 * 1000; // 2-minute cooldown
 
 // ─── Context Builder ─────────────────────────────────────────────────────────
 
@@ -163,8 +155,8 @@ export class MarketAIService {
   }
 
   async generateSummaryJSON(): Promise<MarketSummaryData | null> {
-    if (!process.env.GROQ_API_KEY) {
-      logger.warn('[MarketAI] GROQ_API_KEY not set — AI summary unavailable');
+    if (!isAnyAIProviderConfigured()) {
+      logger.warn('[MarketAI] No AI provider key set — AI summary unavailable');
       return null;
     }
 
@@ -175,7 +167,7 @@ export class MarketAIService {
       return null;
     }
 
-    // Circuit breaker: skip Groq call entirely when rate-limited
+    // Circuit breaker: skip AI call when cooling down
     if (Date.now() < marketAiCbUntil) {
       logger.debug('[MarketAI] Circuit breaker active — serving rule-based fallback');
       const quotes = await marketDataService.getQuotes();
@@ -196,33 +188,23 @@ export class MarketAIService {
     }
 
     const context = buildMarketContext(quotes, news);
-    const maxRetries = 3;
+    const { provider, tier, decision } = getAIProviderForTask({ taskType: 'market_summary' });
+    const maxRetries = 2;
     let attempt = 0;
     let delay = 1000;
 
     while (attempt < maxRetries) {
-      const abortController = new AbortController();
-      const timeoutId = setTimeout(() => abortController.abort(), 12000); // 12s timeout
-
       try {
-        const completion = await getGroq().chat.completions.create({
-          model: MODEL,
-          messages: [
+        const start = Date.now();
+        const parsed = await provider.generateJSON(
+          [
             { role: 'system', content: SYSTEM_PROMPT },
             { role: 'user', content: `Analyze this market data and generate the summary JSON:\n\n${context}` },
           ],
-          temperature: 0.3,
-          max_tokens: 1500,
-          response_format: { type: 'json_object' },
-        }, {
-          signal: abortController.signal
-        } as any);
-        clearTimeout(timeoutId);
+          { tier, temperature: 0.2, maxTokens: 1200, timeoutMs: 18_000, taskType: 'market_summary' },
+        );
 
-        const raw = completion.choices[0]?.message?.content;
-        if (!raw) throw new Error('Empty Groq response');
-
-        const parsed = JSON.parse(raw);
+        AIRouter.logDecision(decision, { latencyMs: Date.now() - start, success: true });
 
         const summaryData: MarketSummaryData = {
           sentiment: parsed.sentiment ?? 'NEUTRAL',
@@ -237,40 +219,38 @@ export class MarketAIService {
         this.staleCache = summaryData;
         this.staleTimestamp = Date.now();
         this.lastGeneratedAt = Date.now();
-        
+
         // Save to Redis
         try {
           await cache.setex('market:ai-summary:v2', 900, JSON.stringify(summaryData));
         } catch (err) {
           logger.warn(`[MarketAI] Failed to save summary to Redis: ${err}`);
         }
-        
+
         this.isGenerating = false;
         return summaryData;
 
       } catch (err: any) {
-        clearTimeout(timeoutId);
         attempt++;
-        logger.warn(`[MarketAI] Groq API attempt ${attempt} failed: ${err.message}`);
+        logger.warn(`[MarketAI] AI attempt ${attempt} failed: ${err.message}`);
         const is429 = err?.status === 429 || err?.message?.includes('429') || err?.message?.includes('Rate limit');
         if (is429) {
           marketAiCbUntil = Date.now() + MARKET_AI_CB_MS;
-          logger.warn(`[MarketAI] Groq 429 rate limit — circuit breaker active for 5m. Serving rule-based fallback.`);
+          logger.warn(`[MarketAI] Rate limit — circuit breaker active. Serving rule-based fallback.`);
           this.isGenerating = false;
           return this.generateRuleBasedFallback(quotes);
         }
         if (attempt >= maxRetries) {
-          logger.error(`[MarketAI] Groq API failed after ${maxRetries} attempts`);
+          logger.error(`[MarketAI] AI failed after ${maxRetries} attempts — serving rule-based fallback`);
           this.isGenerating = false;
-          return null;
+          return this.generateRuleBasedFallback(quotes);
         }
         await new Promise(resolve => setTimeout(resolve, delay));
-        delay *= 2; // Exponential backoff (1s, 2s, 4s)
+        delay *= 2;
       }
     }
-    
+
     this.isGenerating = false;
-    // Fallback: Generate structured rule-based summary from live quotes so endpoint never fails
     return this.generateRuleBasedFallback(quotes);
   }
 
@@ -318,8 +298,8 @@ export class MarketAIService {
   }
 
   async streamSummary(res: Response): Promise<void> {
-    if (!process.env.GROQ_API_KEY) {
-      res.write(`data: ${JSON.stringify({ error: 'AI service unavailable — GROQ_API_KEY not configured' })}\n\n`);
+    if (!isAnyAIProviderConfigured()) {
+      res.write(`data: ${JSON.stringify({ error: 'AI service unavailable — no AI provider configured' })}\n\n`);
       res.end();
       return;
     }
@@ -330,32 +310,35 @@ export class MarketAIService {
     ]);
 
     const context = buildMarketContext(quotes, news);
+    const { provider, tier } = getAIProviderForTask({ taskType: 'market_summary' });
 
     try {
       res.write(`data: ${JSON.stringify({ type: 'start' })}\n\n`);
 
-      const stream = await getGroq().chat.completions.create({
-        model: MODEL,
-        messages: [
+      let accumulated = '';
+      await provider.streamChat(
+        [
           { role: 'system', content: SYSTEM_PROMPT },
           { role: 'user', content: `Analyze this market data and generate the summary JSON:\n\n${context}` },
         ],
-        temperature: 0.3,
-        max_tokens: 1500,
-        stream: true,
-        response_format: { type: 'json_object' },
-      });
+        (delta) => {
+          accumulated += delta;
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ type: 'delta', content: delta })}\n\n`);
+          }
+        },
+        undefined,
+        { tier, temperature: 0.2, maxTokens: 1200, timeoutMs: 25_000, taskType: 'market_summary' },
+      );
 
-      let accumulated = '';
-      for await (const chunk of stream) {
-        const delta = chunk.choices[0]?.delta?.content ?? '';
-        accumulated += delta;
-        res.write(`data: ${JSON.stringify({ type: 'delta', content: delta })}\n\n`);
-      }
+      // Strip any accidental markdown fences before parsing
+      const cleaned = accumulated
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/```\s*$/i, '')
+        .trim();
 
-      // Try to parse accumulated and send complete
       try {
-        const parsed = JSON.parse(accumulated);
+        const parsed = JSON.parse(cleaned);
         const summary = {
           sentiment: parsed.sentiment ?? 'NEUTRAL',
           highlights: Array.isArray(parsed.highlights) ? parsed.highlights.slice(0, 4) : [],
@@ -375,7 +358,9 @@ export class MarketAIService {
       res.write(`data: ${JSON.stringify({ type: 'error', message: 'AI service temporarily unavailable' })}\n\n`);
     }
 
-    res.end();
+    if (!res.writableEnded) {
+      res.end();
+    }
   }
 }
 

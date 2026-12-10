@@ -90,7 +90,7 @@ router.post('/', lockService.authRateLimit(20, 10 * 60_000), async (req: Request
   ];
 
   const abortController = new AbortController();
-  const timeout = setTimeout(() => abortController.abort(), 7500);
+  const timeout = setTimeout(() => abortController.abort(), 9000);
 
   try {
     const provider = getAIProvider();
@@ -101,6 +101,7 @@ router.post('/', lockService.authRateLimit(20, 10 * 60_000), async (req: Request
         rawReply += chunk;
       },
       abortController.signal,
+      { tier: 'fast', maxTokens: 350, temperature: 0.3, timeoutMs: 8500 },
     );
 
     const cleaned = rawReply

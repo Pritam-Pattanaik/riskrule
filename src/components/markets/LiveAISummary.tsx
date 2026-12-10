@@ -198,7 +198,7 @@ export default function LiveAISummary() {
               <Sparkles size={11} className="text-violet-400 animate-pulse" />
             </h3>
             <p className="text-[10px] mt-0.5" style={{ color: 'rgba(var(--color-border-rgb),0.3)' }}>
-              {lastUpdated ? `Updated ${lastUpdated} IST` : 'Groq · Live analysis'}
+              {lastUpdated ? `Updated ${lastUpdated} IST` : 'AI · Live analysis'}
             </p>
           </div>
         </div>

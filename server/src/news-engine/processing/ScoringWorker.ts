@@ -16,7 +16,7 @@ import { queue, QUEUES, QueueItem } from '../queue/InProcessQueue';
 import { FLAGS, AI_MODELS, CIRCUIT_BREAKER, COST, EDUCATIONAL_DISCLAIMER } from '../config';
 import { SCORING_V1 } from '../ai/PromptRegistry';
 import { sanitiseScoringOutput, ScoringOutput } from './ComplianceFilter';
-import { generateGroqJSON } from '../../lib/ai/provider';
+import { generateAIJSON } from '../../lib/ai/provider';
 import { createNotification } from '../../services/notificationService';
 
 // ─── Anthropic Client (shared with TriageWorker via module singleton) ─────────
@@ -117,23 +117,29 @@ export async function scoreItem(item: QueueItem): Promise<void> {
     const apiKey = process.env.ANTHROPIC_API_KEY;
 
     if (!apiKey) {
-      // Groq Default Mode
+      // Default Routed AI Mode (Nemotron deep tier + fallback)
       try {
-        rawModelOutput = await generateGroqJSON([{ role: 'user', content: prompt }]);
-        modelId = `${AI_MODELS.FALLBACK_MODEL}/groq-default`;
-        isFallback = false; // Groq is the primary model in this mode
-      } catch (groqErr: any) {
-        logger.error(`[ScoringWorker] Groq default failed for ${rawItemId}. Marking as FAILED.`);
+        rawModelOutput = await generateAIJSON(
+          [{ role: 'user', content: prompt }],
+          { taskType: 'news_scoring', maxTokens: AI_MODELS.SCORING_MAX_TOKENS },
+        );
+        const activeModel = process.env.NEMOTRON_API_KEY
+          ? `${process.env.NEMOTRON_DEEP_MODEL || 'nvidia/nemotron-3.5-super-vl-120b-a12b'}/nemotron-default`
+          : `${AI_MODELS.FALLBACK_MODEL}/groq-default`;
+        modelId = activeModel;
+        isFallback = false;
+      } catch (aiErr: any) {
+        logger.error(`[ScoringWorker] Primary scoring AI failed for ${rawItemId} (${aiErr?.message}). Marking as FAILED.`);
         cbFail();
-        await writeAuditLog(rawItemId, prompt, null, modelId, SCORING_V1.version, false, 'Groq provider failed');
+        await writeAuditLog(rawItemId, prompt, null, modelId, SCORING_V1.version, false, 'AI scoring provider failed');
         await pipelineDb.newsRawItem.update({
           where: { id: rawItemId },
-          data: { status: 'FAILED', failureReason: 'Groq provider failed' },
+          data: { status: 'FAILED', failureReason: 'AI scoring provider failed' },
         });
-        throw groqErr;
+        throw aiErr;
       }
     } else {
-      // Anthropic Mode with Groq Fallback
+      // Anthropic Mode with Routed AI Fallback
       try {
         const client = getAnthropicClient();
         const response = await client.messages.create({
@@ -153,24 +159,26 @@ export async function scoreItem(item: QueueItem): Promise<void> {
         cbSuccess();
 
       } catch (anthropicErr: any) {
-        logger.warn(`[ScoringWorker] Anthropic failed: ${anthropicErr.message}. Trying Groq.`);
-        // Do NOT fail circuit breaker yet if Groq might succeed
+        logger.warn(`[ScoringWorker] Anthropic failed: ${anthropicErr.message}. Trying routed AI fallback.`);
 
         try {
-          rawModelOutput = await generateGroqJSON([{ role: 'user', content: prompt }]);
-          modelId = `${AI_MODELS.FALLBACK_MODEL}/groq-fallback`;
+          rawModelOutput = await generateAIJSON(
+            [{ role: 'user', content: prompt }],
+            { taskType: 'news_scoring', maxTokens: AI_MODELS.SCORING_MAX_TOKENS },
+          );
+          modelId = process.env.NEMOTRON_API_KEY
+            ? `${process.env.NEMOTRON_DEEP_MODEL || 'nvidia/nemotron-3.5-super-vl-120b-a12b'}/nemotron-fallback`
+            : `${AI_MODELS.FALLBACK_MODEL}/groq-fallback`;
           isFallback = true;
-          // Groq succeeded, don't penalise circuit breaker
-        } catch (groqErr: any) {
-          logger.error(`[ScoringWorker] Both models failed for ${rawItemId}. Marking as FAILED.`);
-          cbFail(); // Now we fail circuit breaker
-          // Write audit log even for hard failures
-          await writeAuditLog(rawItemId, prompt, null, modelId, SCORING_V1.version, false, 'Both AI providers failed');
+        } catch (aiErr: any) {
+          logger.error(`[ScoringWorker] All scoring models failed for ${rawItemId}. Marking as FAILED.`);
+          cbFail();
+          await writeAuditLog(rawItemId, prompt, null, modelId, SCORING_V1.version, false, 'All AI providers failed');
           await pipelineDb.newsRawItem.update({
             where: { id: rawItemId },
             data: { status: 'FAILED', failureReason: 'All AI providers failed' },
           });
-          throw groqErr;
+          throw aiErr;
         }
       }
     }

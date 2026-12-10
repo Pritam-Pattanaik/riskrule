@@ -20,7 +20,7 @@ import { FLAGS, AI_MODELS, CIRCUIT_BREAKER, COST } from '../config';
 import { TRIAGE_V1 } from '../ai/PromptRegistry';
 import { validateTriageOutput } from './ComplianceFilter';
 import { tagSectors, isIndiaRelevant } from './EntityTagger';
-import { generateGroqJSON } from '../../lib/ai/provider'; // Groq fallback (already installed)
+import { generateAIJSON } from '../../lib/ai/provider';
 
 // ─── Anthropic Client ─────────────────────────────────────────────────────────
 
@@ -146,13 +146,17 @@ export async function triageItem(item: QueueItem): Promise<void> {
       const apiKey = process.env.ANTHROPIC_API_KEY;
 
       if (!apiKey) {
-        // Groq Default Mode
+        // Default Routed AI Mode (Nemotron fast tier + fallback)
         try {
-          rawOutput = await generateGroqJSON([{ role: 'user', content: prompt }]);
-          modelVersion = `${TRIAGE_V1.version}/groq-default`;
-          isFallback = false; // Groq is the primary model in this mode
-        } catch (groqErr: any) {
-          logger.error(`[TriageWorker] Groq default failed. Using keyword heuristic.`);
+          rawOutput = await generateAIJSON(
+            [{ role: 'user', content: prompt }],
+            { taskType: 'news_triage', maxTokens: AI_MODELS.TRIAGE_MAX_TOKENS },
+          );
+          const activeLabel = process.env.NEMOTRON_API_KEY ? 'nemotron-default' : 'groq-default';
+          modelVersion = `${TRIAGE_V1.version}/${activeLabel}`;
+          isFallback = false;
+        } catch (aiErr: any) {
+          logger.error(`[TriageWorker] Primary triage AI failed (${aiErr?.message}). Using keyword heuristic.`);
           recordFailure();
           result = keywordTriage(headline, source, sectors);
           isFallback = true;
@@ -160,7 +164,7 @@ export async function triageItem(item: QueueItem): Promise<void> {
           rawOutput = null;
         }
       } else {
-        // Anthropic Mode with Groq Fallback
+        // Anthropic Mode with Routed AI Fallback
         try {
           const client = getAnthropicClient();
           const response = await client.messages.create({
@@ -178,14 +182,18 @@ export async function triageItem(item: QueueItem): Promise<void> {
           rawOutput = JSON.parse(content.text);
           recordSuccess();
         } catch (anthropicErr: any) {
-          logger.warn(`[TriageWorker] Anthropic failed: ${anthropicErr.message}. Trying Groq fallback.`);
-          
+          logger.warn(`[TriageWorker] Anthropic failed: ${anthropicErr.message}. Trying routed AI fallback.`);
+
           try {
-            rawOutput = await generateGroqJSON([{ role: 'user', content: prompt }]);
-            modelVersion = `${TRIAGE_V1.version}/groq-fallback`;
+            rawOutput = await generateAIJSON(
+              [{ role: 'user', content: prompt }],
+              { taskType: 'news_triage', maxTokens: AI_MODELS.TRIAGE_MAX_TOKENS },
+            );
+            const activeLabel = process.env.NEMOTRON_API_KEY ? 'nemotron-fallback' : 'groq-fallback';
+            modelVersion = `${TRIAGE_V1.version}/${activeLabel}`;
             isFallback = true;
-          } catch (groqErr: any) {
-            logger.error(`[TriageWorker] Both Anthropic and Groq failed. Using keyword heuristic.`);
+          } catch (aiErr: any) {
+            logger.error(`[TriageWorker] Both Anthropic and fallback AI failed (${aiErr?.message}). Using keyword heuristic.`);
             recordFailure();
             result = keywordTriage(headline, source, sectors);
             isFallback = true;

@@ -332,6 +332,7 @@ export const useInsightStore = create<InsightState>((set, get) => ({
 
     let capturedDiscipline: any = null;
     let serverMessageId: string | undefined = undefined;
+    let serverDetectedMode: string | undefined = undefined;
 
     try {
       await streamAIInference({
@@ -346,6 +347,7 @@ export const useInsightStore = create<InsightState>((set, get) => ({
         },
         onComplete: (_fullText, metadata) => {
           if (metadata?.messageId) serverMessageId = metadata.messageId;
+          if (metadata?.detectedMode) serverDetectedMode = metadata.detectedMode;
         },
       });
 
@@ -358,6 +360,7 @@ export const useInsightStore = create<InsightState>((set, get) => ({
             content: state.streamingMessage,
             id: serverMessageId || crypto.randomUUID(),
             disciplineEvaluation: capturedDiscipline,
+            detectedMode: serverDetectedMode,
             createdAt: new Date().toISOString(),
           } as AiMessage
         ],
@@ -447,6 +450,7 @@ export const useInsightStore = create<InsightState>((set, get) => ({
 
     let capturedDiscipline: any = null;
     let serverMessageId: string | undefined = undefined;
+    let serverDetectedMode: string | undefined = undefined;
 
     try {
       await streamAIInference({
@@ -460,7 +464,10 @@ export const useInsightStore = create<InsightState>((set, get) => ({
         signal: controller.signal,
         onToken: (_token, accumulated) => { if (isCurrent()) set({ streamingMessage: accumulated }); },
         onDiscipline: (data) => { capturedDiscipline = data; },
-        onComplete: (_fullText, metadata) => { if (metadata?.messageId) serverMessageId = metadata.messageId; },
+        onComplete: (_fullText, metadata) => {
+          if (metadata?.messageId) serverMessageId = metadata.messageId;
+          if (metadata?.detectedMode) serverDetectedMode = metadata.detectedMode;
+        },
       });
 
       if (!isCurrent()) return;
@@ -472,6 +479,7 @@ export const useInsightStore = create<InsightState>((set, get) => ({
             content: state.streamingMessage,
             id: serverMessageId || crypto.randomUUID(),
             disciplineEvaluation: capturedDiscipline,
+            detectedMode: serverDetectedMode,
             createdAt: new Date().toISOString(),
           } as AiMessage
         ],

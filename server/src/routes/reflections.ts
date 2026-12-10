@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../db';
 import { authenticate } from '../middleware/auth';
 import { aiRateLimiter } from '../middleware/aiRateLimit';
-import { streamGroqChat } from '../lib/ai/provider';
+import { streamAIChat } from '../lib/ai/provider';
 import { wrapUserData } from '../lib/ai/promptGuard';
 
 const router = Router();
@@ -52,25 +52,43 @@ router.post('/weekly/generate', authenticate, aiRateLimiter, async (req: any, re
     res.setHeader('Connection', 'keep-alive');
     
     let aiFullResponse = '';
-    
-    await streamGroqChat([{ role: 'user', content: prompt }], (chunk) => {
-      aiFullResponse += chunk;
-      res.write(`data: ${JSON.stringify({ chunk })}\n\n`);
-    });
-    
-    // Save to DB
-    if (aiFullResponse) {
+
+    try {
+      await streamAIChat(
+        [{ role: 'user', content: prompt }],
+        (chunk) => {
+          aiFullResponse += chunk;
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify({ chunk })}\n\n`);
+          }
+        },
+        undefined,
+        { taskType: 'coach_report_weekly', maxTokens: 1500 },
+      );
+    } catch (streamErr: any) {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify({ error: streamErr?.message || 'Failed to generate review' })}\n\n`);
+        res.end();
+      }
+      return;
+    }
+
+    // Save to DB only when real content was produced (never persist error banners)
+    const trimmed = aiFullResponse.trim();
+    if (trimmed && !trimmed.startsWith('[AI temporarily unavailable')) {
       await prisma.weeklyReview.create({
         data: {
           userId: req.userId,
           weekOf: startOfWeek,
-          content: { summary: aiFullResponse }
+          content: { summary: trimmed }
         }
       });
     }
 
-    res.write(`data: [DONE]\n\n`);
-    res.end();
+    if (!res.writableEnded) {
+      res.write(`data: [DONE]\n\n`);
+      res.end();
+    }
   } catch (error: any) {
     console.error('Weekly review error:', error);
     if (!res.headersSent) res.status(500).json({ error: 'Failed to generate review' });

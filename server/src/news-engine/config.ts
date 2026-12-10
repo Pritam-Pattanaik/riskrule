@@ -55,7 +55,7 @@ export const AI_MODELS = {
   FALLBACK_MODEL: 'openai/gpt-oss-20b',
 
   /** Max tokens for triage response — keep small to control cost */
-  TRIAGE_MAX_TOKENS: 150,
+  TRIAGE_MAX_TOKENS: 200,
 
   /** Max tokens for scoring response */
   SCORING_MAX_TOKENS: 800,
