@@ -22,10 +22,10 @@ let cachedSmtpKey = '';
 
 function getSmtpTransporter() {
   // Read env vars at runtime (not at module import time) so dotenv always wins
-  const host   = (process.env.SMTP_HOST || (process.env.GMAIL_USER ? 'smtp.gmail.com' : '')).trim();
-  const port   = parseInt(process.env.SMTP_PORT || '587', 10);
-  const user   = (process.env.SMTP_USER || process.env.GMAIL_USER || '').trim();
-  const pass   = (process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '').trim();
+  const host = (process.env.SMTP_HOST || (process.env.GMAIL_USER ? 'smtp.gmail.com' : '')).trim();
+  const port = parseInt(process.env.SMTP_PORT || '587', 10);
+  const user = (process.env.SMTP_USER || process.env.GMAIL_USER || '').trim();
+  const pass = (process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || '').trim();
   const secure = process.env.SMTP_SECURE === 'true' || port === 465;
 
   if (!user || !pass) return null;
@@ -132,7 +132,7 @@ async function sendTransactionalEmail(params: {
   text: string;
   label: string;
 }): Promise<boolean> {
-  const fromName  = (process.env.EMAIL_FROM_NAME || 'RiskRule').trim() || 'RiskRule';
+  const fromName = (process.env.EMAIL_FROM_NAME || 'RiskRule').trim() || 'RiskRule';
   const fromEmail = (
     process.env.SMTP_FROM_EMAIL ||
     process.env.SMTP_USER ||
@@ -185,13 +185,7 @@ async function sendTransactionalEmail(params: {
   return false;
 }
 
-/**
- * Sends a password reset email.
- *
- * Transport priority:
- *   1. Generic SMTP  (set SMTP_HOST + SMTP_USER + SMTP_PASS in .env)
- *   2. Resend API    (set RESEND_API_KEY and RESEND_FROM_EMAIL in .env)
- */
+
 export async function sendPasswordResetEmail(
   to: string,
   name: string | null,
