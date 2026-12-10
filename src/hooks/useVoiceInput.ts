@@ -138,7 +138,6 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
             new Uint8Array(arrayBuffer).reduce((data, byte) => data + String.fromCharCode(byte), '')
           );
 
-          const token = localStorage.getItem('token') || '';
           const csrf = await getCsrfToken();
 
           const response = await fetch('/api/voice/transcribe', {
@@ -146,7 +145,6 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
             headers: {
               'Content-Type': 'application/json',
               ...(csrf ? { 'CSRF-Token': csrf } : {}),
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
             },
             credentials: 'include',
             body: JSON.stringify({

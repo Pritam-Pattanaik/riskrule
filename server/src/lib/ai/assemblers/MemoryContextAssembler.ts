@@ -1,6 +1,7 @@
 import { prisma } from '../../../db';
 import { cache } from '../../redis';
 import { logger } from '../../logger';
+import { wrapUserData } from '../promptGuard';
 
 export interface AssembledMemoryContext {
   count: number;
@@ -64,8 +65,8 @@ export class MemoryContextAssembler {
       const trend = delta > 0 ? `Escalating (+${delta})` : delta < 0 ? 'Improving' : 'Stable';
       const avgPnl = m.avgPnl ? `Avg Impact: ₹${Math.round(m.avgPnl).toLocaleString('en-IN')}` : '';
 
-      return `• [${m.title || m.patternType}] (${sev} | Trend: ${trend} | Occurrences: ${count})
-  ${m.description || ''} ${avgPnl}`;
+      return `• [${wrapUserData('memory_title', m.title || m.patternType, 80)}] (${sev} | Trend: ${trend} | Occurrences: ${count})
+  ${wrapUserData('memory_desc', m.description || '', 240)} ${avgPnl}`;
     }).join('\n');
 
     return {

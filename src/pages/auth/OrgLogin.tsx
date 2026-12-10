@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Hash, Lock, UserCheck } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { AccountFormError, AccountSubmit, PasswordVisibility } from '../../components/auth/AccountFormControls';
@@ -88,20 +88,25 @@ export default function OrgLogin() {
           leftIcon={UserCheck}
         />
 
-        <Input
-          id="org-login-password"
-          error={validation.errorFor('org-login-password')}
-          type={showPassword ? 'text' : 'password'}
-          label="Password"
-          required
-          autoComplete="current-password"
-          placeholder="Enter your password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          leftIcon={Lock}
-          className="pr-14"
-          rightElement={<PasswordVisibility shown={showPassword} setShown={setShowPassword} />}
-        />
+        <div>
+          <div className="mb-1.5 flex items-baseline justify-between gap-3">
+            <label htmlFor="org-login-password" className="text-[13px] font-semibold leading-none">Password</label>
+            <Link to="/forgot-password?from=org" className="rounded text-sm font-medium text-accent hover:underline">Forgot password?</Link>
+          </div>
+          <Input
+            id="org-login-password"
+            error={validation.errorFor('org-login-password')}
+            type={showPassword ? 'text' : 'password'}
+            required
+            autoComplete="current-password"
+            placeholder="Enter your password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            leftIcon={Lock}
+            className="pr-14"
+            rightElement={<PasswordVisibility shown={showPassword} setShown={setShowPassword} />}
+          />
+        </div>
 
         <AccountSubmit label="Sign in" busyLabel="Signing in" loading={loading} />
       </form>

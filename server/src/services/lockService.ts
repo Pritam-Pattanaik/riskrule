@@ -34,9 +34,12 @@ class LockService {
 
   public async acquireSyncLock(key: string): Promise<boolean> {
     try {
-      // Redis SET NX PX — atomic acquire + expiry
-      const result = await redis.set(`lock:${key}`, '1', 'PX', this.lockTimeoutMs, 'NX');
-      return result === 'OK';
+      if (redis.status === 'ready') {
+        // Redis SET NX PX — atomic acquire + expiry
+        const result = await redis.set(`lock:${key}`, '1', 'PX', this.lockTimeoutMs, 'NX');
+        return result === 'OK';
+      }
+      throw new Error('Redis not ready');
     } catch {
       // Redis unavailable — fall back to in-memory lock
       const now = Date.now();
@@ -51,7 +54,11 @@ class LockService {
 
   public async releaseSyncLock(key: string): Promise<void> {
     try {
-      await redis.del(`lock:${key}`);
+      if (redis.status === 'ready') {
+        await redis.del(`lock:${key}`);
+        return;
+      }
+      throw new Error('Redis not ready');
     } catch {
       this.syncLocks.delete(key);
     }
@@ -67,19 +74,23 @@ class LockService {
       const key = `ratelimit:auth:${ip}`;
 
       try {
-        const current = await redis.incr(key);
-        if (current === 1) {
-          await redis.pexpire(key, windowMs);
+        if (redis.status === 'ready') {
+          const current = await redis.incr(key);
+          if (current === 1) {
+            await redis.pexpire(key, windowMs);
+          }
+          if (current > maxRequests) {
+            const ttl = await redis.pttl(key);
+            const retrySec = Math.max(1, Math.ceil((ttl > 0 ? ttl : windowMs) / 1000));
+            res.set('Retry-After', String(retrySec));
+            res.status(429).json({
+              error: `Too many requests. Try again in ${Math.ceil(retrySec / 60)} minute(s).`,
+            });
+            return;
+          }
+          return next();
         }
-        if (current > maxRequests) {
-          const ttl = await redis.pttl(key);
-          res.set('Retry-After', String(Math.ceil(ttl / 1000)));
-          res.status(429).json({
-            error: `Too many requests. Try again in ${Math.ceil(ttl / 60000)} minute(s).`,
-          });
-          return;
-        }
-        return next();
+        throw new Error('Redis not ready');
       } catch {
         // Redis unavailable — fall back to in-memory rate limit
         const now = Date.now();

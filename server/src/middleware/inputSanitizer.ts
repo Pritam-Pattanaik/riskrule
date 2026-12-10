@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { hasPromptInjection, sanitizePromptText } from '../lib/ai/promptGuard';
 
 const MAX_MESSAGE_LENGTH = 2000;
 
@@ -34,7 +35,7 @@ export function sanitizeChatInput(req: SanitizedChatRequest, res: Response, next
   }
 
   // Strip null bytes and non-printable control characters
-  const cleanRaw = message.replace(/\0/g, '').trim();
+  const cleanRaw = sanitizePromptText(message, MAX_MESSAGE_LENGTH + 1);
 
   if (cleanRaw.length === 0) {
     res.status(400).json({ error: 'Message cannot be empty or whitespace only.' });
@@ -48,19 +49,30 @@ export function sanitizeChatInput(req: SanitizedChatRequest, res: Response, next
     return;
   }
 
-  // Parse [MODE:xxx] prefix if present
+  // Parse [MODE:xxx] prefix if present from raw input before tag stripping
+  const rawStr = message.replace(/\0/g, '').trim();
   let cleanMessage = cleanRaw;
   let mode = 'general';
 
-  if (cleanRaw.startsWith('[MODE:')) {
-    const endBracket = cleanRaw.indexOf(']');
+  if (rawStr.startsWith('[MODE:')) {
+    const endBracket = rawStr.indexOf(']');
     if (endBracket !== -1) {
-      const candidateMode = cleanRaw.substring(6, endBracket).toLowerCase().trim();
+      const candidateMode = rawStr.substring(6, endBracket).toLowerCase().trim();
       if (ALLOWED_MODES.includes(candidateMode)) {
         mode = candidateMode;
       }
-      cleanMessage = cleanRaw.substring(endBracket + 1).trim();
+      cleanMessage = sanitizePromptText(rawStr.substring(endBracket + 1), MAX_MESSAGE_LENGTH);
     }
+  }
+
+  if (!cleanMessage) {
+    res.status(400).json({ error: 'Message cannot be empty.' });
+    return;
+  }
+
+  if (hasPromptInjection(rawStr)) {
+    res.status(400).json({ error: 'Your message contains unsupported instruction override patterns. Please rephrase your question.' });
+    return;
   }
 
   req.sanitizedMessage = cleanMessage;

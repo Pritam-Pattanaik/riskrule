@@ -218,6 +218,7 @@ export default function App() {
         <Route path="/register" element={<Signup />} />
         <Route path="/org/login" element={<OrgLogin />} />
         <Route path="/org/signup" element={<OrgSignup />} />
+        <Route path="/force-password" element={<ForcePasswordChange />} />
         <Route path="/org/force-password" element={<ForcePasswordChange />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />

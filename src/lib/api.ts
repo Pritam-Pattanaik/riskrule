@@ -1,6 +1,6 @@
 /**
  * Centralized API client for RiskRule backend.
- * Automatically attaches JWT token from localStorage.
+ * Authentication uses HttpOnly cookies + double-submit CSRF tokens.
  */
 
 // Determine the API base URL.
@@ -16,14 +16,6 @@ function resolveBaseUrl(): string {
 }
 
 export const BASE_URL = resolveBaseUrl();
-
-export function getToken(): string | null {
-  const token = localStorage.getItem('token');
-  if (token && token !== 'cookie' && token !== 'null' && token !== 'undefined' && token.trim() !== '') {
-    return token.trim();
-  }
-  return null;
-}
 
 let csrfToken: string | null = null;
 let csrfRequest: Promise<string> | null = null;
@@ -50,11 +42,10 @@ export async function getCsrfToken(): Promise<string> {
   return pending;
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getToken();
-  const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(options.method || 'GET');
+async function request<T>(path: string, options: RequestInit = {}, retriedCsrf = false): Promise<T> {
+  const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes((options.method || 'GET').toUpperCase());
   let csrf = '';
-  
+
   if (isMutation) {
     csrf = await getCsrfToken();
     if (!csrf) throw new Error('Could not verify your session. Try again.');
@@ -64,7 +55,6 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     'Content-Type': 'application/json',
     // csrf-csrf reads 'csrf-token' header
     ...(csrf ? { 'csrf-token': csrf } : {}),
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(options.headers || {}),
   };
 
@@ -76,7 +66,12 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   if (!res.ok) {
     const errData = await res.json().catch(() => ({ error: res.statusText }));
-    if (errData.code === 'INVALID_CSRF_TOKEN') clearCsrfToken();
+    if (errData.code === 'INVALID_CSRF_TOKEN') {
+      clearCsrfToken();
+      if (isMutation && !retriedCsrf) {
+        return request<T>(path, options, true);
+      }
+    }
     const error: any = new Error(errData.error || `HTTP ${res.status}`);
     error.status = res.status;
     error.code = errData.code;

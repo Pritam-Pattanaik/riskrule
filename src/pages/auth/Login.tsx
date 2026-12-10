@@ -50,7 +50,13 @@ export default function Login() {
       return;
     }
 
-    const userRole = useAuthStore.getState().profile?.role;
+    const state = useAuthStore.getState();
+    if (state.user?.mustChangePassword) {
+      navigate('/force-password', { replace: true });
+      return;
+    }
+
+    const userRole = state.profile?.role;
     const from = location.state?.from;
     const isBareAppRoot = (from?.pathname === '/app' || from?.pathname === '/app/') && !from?.search && !from?.hash;
     if (typeof from?.pathname === 'string' && /^\/app(?:\/|$)/.test(from.pathname) && !isBareAppRoot) {

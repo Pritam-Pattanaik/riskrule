@@ -34,6 +34,8 @@ interface BrokerStore {
   updateToken: (brokerOrId: string, newToken: string) => Promise<{ error?: string }>;
 }
 
+let pendingBrokerFetch: { owner: string; promise: Promise<void> } | null = null;
+
 export const useBrokerStore = create<BrokerStore>((set, get) => ({
   connections: [],
   loadedFor: null,
@@ -47,42 +49,66 @@ export const useBrokerStore = create<BrokerStore>((set, get) => ({
   fetchConnections: async () => {
     const owner = useAuthStore.getState().user?.id;
     if (!owner) return;
-    set(state => ({
-      isLoading: true,
-      error: null,
-      ...(state.loadedFor !== owner ? { connections: [], loadedFor: null } : {}),
-    }));
-    try {
-      const rawData = await api.get<any[]>('/brokers');
-      if (useAuthStore.getState().user?.id !== owner) return;
-      // Enrich raw database connections into institutional multi-account BMS states
-      const enriched: BrokerConnection[] = (rawData || []).map((raw: any) => {
-        const providerId = raw.broker || raw.providerId || 'zerodha';
-        const provider = getBrokerProvider(providerId);
-        return {
-          id: raw.id || providerId,
-          providerId: providerId,
-          broker: providerId,
-          // Priority: 1) persisted accountAlias from DB, 2) registry name, 3) raw providerId
-          accountAlias: raw.accountAlias || provider?.name || providerId,
-          clientId: raw.clientId || 'Client Account',
-          isActive: raw.isActive ?? true,
-          healthStatus: raw.lastSyncError ? 'WARNING' : (raw.isActive ? 'ONLINE' : 'DISCONNECTED'),
-          tokenExpiresAt: raw.tokenExpiresAt || null,
-          lastSyncedAt: raw.lastSyncedAt,
-          lastSyncDurationMs: raw.lastSyncDurationMs || null,
-          todaySyncCount: raw.todaySyncCount ?? null,
-          totalRecordsImported: raw.totalRecordsImported ?? null,
-          lastSyncError: raw.lastSyncError || null,
-          syncHistory: raw.syncHistory || [],
-          createdAt: raw.createdAt || new Date().toISOString(),
-        };
-      });
-      set({ connections: enriched, loadedFor: owner, isLoading: false });
-    } catch (err: any) {
-      if (useAuthStore.getState().user?.id !== owner) return;
-      set({ error: err.message || 'Failed to fetch broker connections', isLoading: false });
+    if (pendingBrokerFetch?.owner === owner) {
+      return pendingBrokerFetch.promise;
     }
+
+    const run = (async () => {
+      set(state => ({
+        isLoading: true,
+        error: null,
+        ...(state.loadedFor !== owner ? { connections: [], loadedFor: null } : {}),
+      }));
+      try {
+        let rawData: any[];
+        try {
+          rawData = await api.get<any[]>('/brokers');
+        } catch (firstErr: any) {
+          if (firstErr?.status === 503) {
+            await new Promise(resolve => setTimeout(resolve, 800));
+            if (useAuthStore.getState().user?.id !== owner) return;
+            rawData = await api.get<any[]>('/brokers');
+          } else {
+            throw firstErr;
+          }
+        }
+        if (useAuthStore.getState().user?.id !== owner) return;
+        // Enrich raw database connections into institutional multi-account BMS states
+        const enriched: BrokerConnection[] = (rawData || []).map((raw: any) => {
+          const providerId = raw.broker || raw.providerId || 'zerodha';
+          const provider = getBrokerProvider(providerId);
+          return {
+            id: raw.id || providerId,
+            providerId: providerId,
+            broker: providerId,
+            // Priority: 1) persisted accountAlias from DB, 2) registry name, 3) raw providerId
+            accountAlias: raw.accountAlias || provider?.name || providerId,
+            clientId: raw.clientId || 'Client Account',
+            isActive: raw.isActive ?? true,
+            healthStatus: raw.lastSyncError ? 'WARNING' : (raw.isActive ? 'ONLINE' : 'DISCONNECTED'),
+            tokenExpiresAt: raw.tokenExpiresAt || null,
+            lastSyncedAt: raw.lastSyncedAt,
+            lastSyncDurationMs: raw.lastSyncDurationMs || null,
+            todaySyncCount: raw.todaySyncCount ?? null,
+            totalRecordsImported: raw.totalRecordsImported ?? null,
+            lastSyncError: raw.lastSyncError || null,
+            syncHistory: raw.syncHistory || [],
+            createdAt: raw.createdAt || new Date().toISOString(),
+          };
+        });
+        set({ connections: enriched, loadedFor: owner, isLoading: false });
+      } catch (err: any) {
+        if (useAuthStore.getState().user?.id !== owner) return;
+        set({ error: err.message || 'Failed to fetch broker connections', isLoading: false });
+      } finally {
+        if (pendingBrokerFetch?.owner === owner) {
+          pendingBrokerFetch = null;
+        }
+      }
+    })();
+
+    pendingBrokerFetch = { owner, promise: run };
+    return run;
   },
 
   addConnection: async (payload) => {
@@ -118,19 +144,20 @@ export const useBrokerStore = create<BrokerStore>((set, get) => ({
       const data = await api.post<{ success: boolean; count: number; alreadySyncing?: boolean; needsReauth?: boolean }>(url, {});
       if (data.alreadySyncing || data.needsReauth) return data;
 
-      await get().fetchConnections();
-      await useTradeStore.getState().fetchTrades();
-      // Invalidate and refresh analytics — prevents Analytics page from showing stale
-      // pre-sync data while Dashboard (client-computed) already shows updated values.
       useAnalyticsStore.getState().invalidate();
-      await useAnalyticsStore.getState().fetchAnalytics();
+      await Promise.allSettled([
+        get().fetchConnections(),
+        useTradeStore.getState().fetchTrades(),
+        useAnalyticsStore.getState().fetchAnalytics(),
+      ]);
 
       set({ lastSyncedAt: new Date().toISOString() });
 
       return { count: data.count, alreadySyncing: data.alreadySyncing, needsReauth: data.needsReauth };
     } catch (err: any) {
       const errorMsg = err.message || 'Failed to sync broker';
-      const needsReauth = err.status === 401 || errorMsg.includes('needsReauth') || errorMsg.includes('session expired') || errorMsg.includes('Token Missing');
+      const lower = errorMsg.toLowerCase();
+      const needsReauth = err.status === 401 || lower.includes('needsreauth') || lower.includes('session expired') || lower.includes('token missing');
       set({ lastSyncError: errorMsg });
       return { error: errorMsg, needsReauth };
     } finally {
@@ -173,13 +200,17 @@ export const useBrokerStore = create<BrokerStore>((set, get) => ({
         }
       });
 
-      await get().fetchConnections();
-      await useTradeStore.getState().fetchTrades();
-      // Invalidate and refresh analytics after any sync completes
       useAnalyticsStore.getState().invalidate();
-      await useAnalyticsStore.getState().fetchAnalytics();
+      await Promise.allSettled([
+        get().fetchConnections(),
+        useTradeStore.getState().fetchTrades(),
+        useAnalyticsStore.getState().fetchAnalytics(),
+      ]);
 
-      set({ lastSyncedAt: new Date().toISOString() });
+      set({
+        lastSyncedAt: new Date().toISOString(),
+        ...(errors.length > 0 ? { lastSyncError: errors.join(', ') } : {}),
+      });
     } catch (err: any) {
       errors.push(err.message || 'Sync failed');
       set({ lastSyncError: errors.join(', ') });

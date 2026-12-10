@@ -18,6 +18,7 @@ import { logger } from './lib/logger';
 import helmet from 'helmet';
 import { doubleCsrf } from 'csrf-csrf';
 import { config } from './config/env';
+import { globalApiLimiter } from './middleware/rateLimiters';
 
 // Force IPv4 resolution for Neon/Prisma stability
 dns.setDefaultResultOrder('ipv4first');
@@ -48,6 +49,7 @@ import publicChatRoutes from './routes/publicChat';
 import orgVaultRoutes from './routes/orgVault';
 import orgRoutes from './routes/org';
 import mentorReviewRoutes from './routes/mentorReviews';
+import supportRoutes from './routes/support';
 import { startNewsEngine, stopNewsEngine } from './news-engine';
 import { marketWorker } from './services/MarketWorker';
 import { flowDataWorker } from './flow/workers/FlowDataWorker';
@@ -78,7 +80,22 @@ app.use(express.json({
   },
 }));
 app.use(cookieParser());
-app.use(helmet());
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+        baseUri: ["'none'"],
+        formAction: ["'none'"],
+      },
+    },
+    frameguard: { action: 'deny' },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    hsts: process.env.NODE_ENV === 'production' ? { maxAge: 31536000, includeSubDomains: true } : false,
+  }),
+);
+app.disable('x-powered-by');
 
 // ── CSRF Protection via csrf-csrf (double-submit cookie) ───────────────────────
 // Replaces deprecated `csurf` which crashed in Vercel serverless environments.
@@ -109,9 +126,7 @@ app.use(morgan((tokens, req, res) => {
   return `${tokens.method(req, res)} ${path} ${tokens.status(req, res)} ${tokens['response-time'](req, res)} ms`;
 }, { stream: { write: (msg: string) => logger.info(msg.trim()) } }));
 
-// Static files
-app.use(express.static(path.join(process.cwd(), 'public')));
-app.get('/', (_req, res) => res.redirect('/api-tester.html'));
+// Public API tester / static dev HTML directory disabled in hardened builds
 
 // CSRF Token endpoint — must be registered BEFORE the CSRF protection middleware
 // so it can set the cookie and generate the token on first visit.
@@ -128,6 +143,12 @@ app.get('/api/auth/csrf', (req, res) => {
 // Health check (no CSRF needed)
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+// Apply global network rate ceiling to /api routes (excluding health check)
+app.use('/api', (req, res, next) => {
+  if (req.method === 'GET' && req.path === '/health') return next();
+  return globalApiLimiter(req, res, next);
 });
 
 // Apply CSRF protection to mutating API calls only.
@@ -169,6 +190,7 @@ app.use('/api/public-chat', publicChatRoutes);
 app.use('/api/org/vault', orgVaultRoutes);
 app.use('/api/org', orgRoutes);
 app.use('/api/mentor-reviews', mentorReviewRoutes);
+app.use('/api/support', supportRoutes);
 
 // Global Error Handler (catches CSRF errors and unhandled exceptions)
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

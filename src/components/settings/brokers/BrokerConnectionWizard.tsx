@@ -62,7 +62,7 @@ function BrokerSetup({ onClose }: Pick<Props, 'onClose'>) {
         totpSecret: credentials.totpSecret,
       });
       if (connectionError) {
-        setError('Could not save the connection. Check the credentials in your broker portal and try again.');
+        setError(connectionError);
         return;
       }
       setAlias(accountAlias);
@@ -84,7 +84,7 @@ function BrokerSetup({ onClose }: Pick<Props, 'onClose'>) {
       } else if (result.alreadySyncing) {
         setError('An import is already running. Check the trade ledger in a moment or try again here.');
       } else if (result.error || typeof result.count !== 'number') {
-        setError('Could not import trades. Your connection is saved and you can retry here or in Settings.');
+        setError(result.error || 'Could not import trades. Your connection is saved and you can retry here or in Settings.');
       } else {
         setImported(result.count);
       }

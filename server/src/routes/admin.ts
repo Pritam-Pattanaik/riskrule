@@ -3,9 +3,11 @@ import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../db';
 import { authenticate, requireRoles, AuthRequest } from '../middleware/auth';
+import { adminRateLimiter } from '../middleware/rateLimiters';
 import { sanitizeBrokerConnection } from '../lib/crypto';
 
 const router = Router();
+router.use(adminRateLimiter);
 
 // GET /api/admin/users
 router.get('/users', authenticate, requireRoles(['SUB_ADMIN', 'ADMIN', 'SUPER_ADMIN']), async (_req: AuthRequest, res: Response): Promise<void> => {

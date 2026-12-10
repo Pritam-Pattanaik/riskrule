@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
-import { KeyRound, Lock } from 'lucide-react';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Check, KeyRound, Lock, X } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { AccountFormError, AccountSubmit, PasswordVisibility } from '../../components/auth/AccountFormControls';
 import AccountEntryLayout from '../../components/layout/AccountEntryLayout';
@@ -12,18 +12,33 @@ export default function ForcePasswordChange() {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
+  const isOrgRoute = location.pathname.startsWith('/org/');
 
   if (restoringSession) return <PageLoadingFallback />;
   if (!user) {
-    return <Navigate to="/org/login" replace />;
+    return <Navigate to={isOrgRoute ? '/org/login' : '/login'} replace />;
   }
 
-  const passwordValid = newPassword.length >= 8 && /[A-Z]/.test(newPassword) && /[0-9]/.test(newPassword);
-  const ready = currentPassword.length > 0 && passwordValid && newPassword === confirmPassword;
+  const targetAfterUpdate = organization
+    ? (organization.role === 'STUDENT' ? '/app' : '/app/org')
+    : (user.role === 'SUPER_ADMIN' ? '/app/admin' : user.role === 'ADMIN' ? '/app/admin/organizations' : '/app');
+
+  if (!user.mustChangePassword) {
+    return <Navigate to={targetAfterUpdate} replace />;
+  }
+
+  const lengthValid = newPassword.length >= 8 && newPassword.length <= 128;
+  const upperValid = /[A-Z]/.test(newPassword);
+  const numberValid = /[0-9]/.test(newPassword);
+  const passwordValid = lengthValid && upperValid && numberValid;
+  const differsFromTemp = !newPassword || newPassword !== currentPassword;
+  const ready = currentPassword.length > 0 && passwordValid && differsFromTemp && newPassword === confirmPassword;
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -38,46 +53,75 @@ export default function ForcePasswordChange() {
       return;
     }
 
-    navigate(organization?.role === 'STUDENT' || !organization ? '/app' : '/app/org');
+    navigate(targetAfterUpdate, { replace: true });
   }
+
+  const description = organization || isOrgRoute
+    ? 'Your institute assigned a temporary password. Choose a private password before accessing your trading workspace.'
+    : 'You signed in with a temporary password. Set a new personal password to secure your account and continue.';
 
   return (
     <AccountEntryLayout
       mode="password"
       title="Set Your Personal Password"
-      description="Your institute assigned a temporary password. Choose a private password before accessing your trading workspace."
+      description={description}
     >
       {error && <AccountFormError message={error} />}
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <Input
           id="force-current-password"
-          type="password"
+          type={showCurrent ? 'text' : 'password'}
           label="Temporary Password"
           required
+          autoComplete="current-password"
           value={currentPassword}
           onChange={(e) => setCurrentPassword(e.target.value)}
           leftIcon={KeyRound}
+          className="pr-14"
+          rightElement={<PasswordVisibility shown={showCurrent} setShown={setShowCurrent} />}
         />
 
-        <Input
-          id="force-new-password"
-          type={showNew ? 'text' : 'password'}
-          label="New Private Password"
-          required
-          placeholder="8+ chars, 1 uppercase, 1 number"
-          value={newPassword}
-          onChange={(e) => setNewPassword(e.target.value)}
-          leftIcon={Lock}
-          className="pr-14"
-          rightElement={<PasswordVisibility shown={showNew} setShown={setShowNew} />}
-          error={newPassword && !passwordValid ? 'Needs 8+ chars, 1 uppercase letter, and 1 number.' : undefined}
-        />
+        <div>
+          <Input
+            id="force-new-password"
+            type={showNew ? 'text' : 'password'}
+            label="New Private Password"
+            required
+            autoComplete="new-password"
+            placeholder="8+ chars, 1 uppercase, 1 number"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            leftIcon={Lock}
+            className="pr-14"
+            rightElement={<PasswordVisibility shown={showNew} setShown={setShowNew} />}
+            error={
+              newPassword && !differsFromTemp
+                ? 'New password must differ from temporary password.'
+                : newPassword && !passwordValid
+                  ? 'Needs 8+ chars, 1 uppercase letter, and 1 number.'
+                  : undefined
+            }
+          />
+          <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 rounded-xl border border-border bg-surface-0 px-3.5 py-2.5 text-xs">
+            {[
+              { valid: lengthValid, text: '8+ characters' },
+              { valid: upperValid, text: '1 uppercase letter' },
+              { valid: numberValid, text: '1 number' },
+            ].map((rule) => (
+              <span key={rule.text} className={`inline-flex items-center gap-1.5 font-medium ${rule.valid ? 'text-success' : 'text-tertiary'}`}>
+                {rule.valid ? <Check size={13} aria-hidden="true" /> : <X size={13} aria-hidden="true" />}
+                {rule.text}
+              </span>
+            ))}
+          </div>
+        </div>
 
         <Input
           id="force-confirm-password"
-          type="password"
+          type={showNew ? 'text' : 'password'}
           label="Confirm New Password"
           required
+          autoComplete="new-password"
           value={confirmPassword}
           onChange={(e) => setConfirmPassword(e.target.value)}
           leftIcon={Lock}

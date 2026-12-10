@@ -1,6 +1,7 @@
 import { prisma } from '../../../db';
 import { cache } from '../../redis';
 import { logger } from '../../logger';
+import { wrapUserData } from '../promptGuard';
 
 export interface AssembledJournalContext {
   count: number;
@@ -38,9 +39,9 @@ export class JournalContextAssembler {
 
     const serialized = entries.map(entry => {
       const dateStr = entry.date ? new Date(entry.date).toISOString().split('T')[0] : 'Unknown';
-      const mood = entry.mood ? `[Mood: ${entry.mood}]` : '';
-      const reflection = entry.reflection ? `"${entry.reflection.replace(/\n+/g, ' ').slice(0, 120)}"` : '';
-      const improve = entry.whatToImprove ? `Fix: "${entry.whatToImprove.replace(/\n+/g, ' ').slice(0, 80)}"` : '';
+      const mood = entry.mood ? `[Mood: ${wrapUserData('mood', entry.mood, 40)}]` : '';
+      const reflection = entry.reflection ? wrapUserData('journal_reflection', entry.reflection, 120) : '';
+      const improve = entry.whatToImprove ? `Fix: ${wrapUserData('journal_improve', entry.whatToImprove, 80)}` : '';
 
       return `• [${dateStr}] ${mood} ${reflection} ${improve}`.trim();
     }).join('\n');

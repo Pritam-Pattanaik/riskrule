@@ -1,38 +1,82 @@
 import { Router, Response } from 'express';
 import { prisma } from '../db';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { brokerRateLimiter } from '../middleware/rateLimiters';
 import { brokerAdapterRegistry } from '../lib/brokers/BrokerAdapterRegistry';
 import { lockService } from '../services/lockService';
 import { createNotification } from '../services/notificationService';
 import { flowDataWorker } from '../flow/workers/FlowDataWorker';
 import { decryptSecret, protectBrokerField } from '../lib/crypto';
 import { resolveEffectiveRulesForUser } from '../services/orgRuleService';
+import { logger } from '../lib/logger';
+import { ContextService } from '../lib/ai/ContextService';
+import { CoachMemoryWriter } from '../services/CoachMemoryWriter';
+import { emitCrmEvent } from '../services/crmWebhook';
 
 const router = Router();
+
+function safeCreateNotification(input: Parameters<typeof createNotification>[0]): Promise<void> {
+  return createNotification(input).then(() => undefined).catch((err: any) => {
+    logger.warn('[Brokers] Non-fatal notification error', { message: err?.message });
+  });
+}
+
+function isMissingEncryptionKeyError(err: any): boolean {
+  return typeof err?.message === 'string' && err.message.includes('BROKER_ENCRYPTION_KEY');
+}
+
+function isInvalidEncryptedCredentialError(err: any): boolean {
+  const msg = typeof err?.message === 'string' ? err.message : '';
+  return (
+    msg.includes('Malformed encrypted credential') ||
+    msg.includes('unable to authenticate data') ||
+    msg.includes('Invalid authentication tag')
+  );
+}
+
+const SAFE_BROKER_SELECT = {
+  id: true,
+  broker: true,
+  accountAlias: true,
+  clientId: true,
+  isActive: true,
+  lastSyncedAt: true,
+  createdAt: true,
+} as const;
+
+const LEGACY_BROKER_SELECT = {
+  id: true,
+  broker: true,
+  clientId: true,
+  isActive: true,
+  lastSyncedAt: true,
+  createdAt: true,
+} as const;
 
 // ─── GET /api/brokers ─────────────────────────────────────────────────────────
 router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
   try {
-    const brokers = await prisma.brokerConnection.findMany({
-      where: { userId: req.userId! },
-      select: {
-        id: true,
-        broker: true,
-        accountAlias: true,
-        clientId: true,
-        isActive: true,
-        lastSyncedAt: true,
-        createdAt: true,
-        // Never expose secrets to the client
-        accessToken: false,
-        refreshToken: false,
-        apiKey: false,
-        apiSecret: false,
-        metadata: false,
-      },
-    });
+    let brokers;
+    try {
+      brokers = await prisma.brokerConnection.findMany({
+        where: { userId: req.userId! },
+        select: SAFE_BROKER_SELECT,
+      });
+    } catch (err: any) {
+      if (err?.code === 'P2022') {
+        logger.warn('[Brokers] Falling back to legacy select (missing column)', { message: err?.message });
+        const legacy = await prisma.brokerConnection.findMany({
+          where: { userId: req.userId! },
+          select: LEGACY_BROKER_SELECT,
+        });
+        brokers = legacy.map((b) => ({ ...b, accountAlias: null }));
+      } else {
+        throw err;
+      }
+    }
     res.json(brokers);
   } catch (err: any) {
+    logger.error('[Brokers] Failed to fetch brokers', { code: err?.code, message: err?.message });
     res.status(500).json({ error: 'Failed to fetch brokers' });
   }
 });
@@ -45,9 +89,10 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
 //   - Daily re-auth is FULLY AUTOMATIC — no user action needed
 //
 // For other brokers: standard flow (apiKey + optional metadata)
-router.post('/', authenticate, async (req: AuthRequest, res: Response): Promise<any> => {
+router.post('/', authenticate, brokerRateLimiter, async (req: AuthRequest, res: Response): Promise<any> => {
   try {
-    const { broker, apiKey, apiSecret, clientId, mpin, totpSecret, metadata, accountAlias } = req.body;
+    const { broker: rawBroker, apiKey, apiSecret, clientId, mpin, totpSecret, metadata, accountAlias } = req.body;
+    const broker = typeof rawBroker === 'string' ? rawBroker.trim().toLowerCase() : '';
 
     if (!broker || !apiKey) {
       return res.status(400).json({ error: 'Broker and API Key are required' });
@@ -69,9 +114,9 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response): Promise<
         const tokens = await loginAngelOne(clientId, mpin, totpSecret, apiKey);
         accessToken  = tokens.jwtToken;
         refreshToken = tokens.refreshToken;
-        console.log(`[AngelOne] Connected successfully for ${clientId}`);
+        logger.info(`[AngelOne] Connected successfully for ${String(clientId).slice(0, 3)}***`);
       } catch (authErr: any) {
-        console.error(`[AngelOne] Connection failed: ${authErr.message}`);
+        logger.warn(`[AngelOne] Connection failed`, { message: authErr?.message });
         return res.status(400).json({ error: authErr.message });
       }
 
@@ -84,6 +129,7 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response): Promise<
     // ── Upsert broker connection ───────────────────────────────────────────
     const existing = await prisma.brokerConnection.findFirst({
       where: { userId: req.userId!, broker },
+      select: { id: true },
     });
 
     const dbData = {
@@ -97,32 +143,62 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response): Promise<
       isActive:     true,
     };
 
-    if (broker === 'dhan') {
-      flowDataWorker.reloadCredentials().catch(() => {});
-    }
-
     if (existing) {
-      const updated = await prisma.brokerConnection.update({
-        where: { id: existing.id },
-        data: dbData,
-        select: { id: true, broker: true, accountAlias: true, clientId: true, isActive: true, lastSyncedAt: true, createdAt: true },
-      });
-      if (broker === 'dhan') {
-        flowDataWorker.reloadProvider().catch(err => console.error('[Brokers] Flow provider reload error:', err));
+      let updated;
+      try {
+        updated = await prisma.brokerConnection.update({
+          where: { id: existing.id },
+          data: dbData,
+          select: SAFE_BROKER_SELECT,
+        });
+      } catch (err: any) {
+        if (err?.code === 'P2022') {
+          const { accountAlias: _ignored, ...legacyData } = dbData;
+          const legacyUpdated = await prisma.brokerConnection.update({
+            where: { id: existing.id },
+            data: legacyData,
+            select: LEGACY_BROKER_SELECT,
+          });
+          updated = { ...legacyUpdated, accountAlias: null };
+        } else {
+          throw err;
+        }
       }
+      if (broker === 'dhan') {
+        flowDataWorker.reloadProvider().catch(err => logger.warn('[Brokers] Flow provider reload error', { message: err?.message }));
+      }
+      void emitCrmEvent({ event: 'broker.connected', userId: req.userId, broker, connectedAt: new Date().toISOString() });
       return res.json(updated);
     } else {
-      const inserted = await prisma.brokerConnection.create({
-        data: { userId: req.userId!, broker, ...dbData },
-        select: { id: true, broker: true, accountAlias: true, clientId: true, isActive: true, lastSyncedAt: true, createdAt: true },
-      });
-      if (broker === 'dhan') {
-        flowDataWorker.reloadProvider().catch(err => console.error('[Brokers] Flow provider reload error:', err));
+      let inserted;
+      try {
+        inserted = await prisma.brokerConnection.create({
+          data: { userId: req.userId!, broker, ...dbData },
+          select: SAFE_BROKER_SELECT,
+        });
+      } catch (err: any) {
+        if (err?.code === 'P2022') {
+          const { accountAlias: _ignored, ...legacyData } = dbData;
+          const legacyInserted = await prisma.brokerConnection.create({
+            data: { userId: req.userId!, broker, ...legacyData },
+            select: LEGACY_BROKER_SELECT,
+          });
+          inserted = { ...legacyInserted, accountAlias: null };
+        } else {
+          throw err;
+        }
       }
+      if (broker === 'dhan') {
+        flowDataWorker.reloadProvider().catch(err => logger.warn('[Brokers] Flow provider reload error', { message: err?.message }));
+      }
+      void emitCrmEvent({ event: 'broker.connected', userId: req.userId, broker, connectedAt: new Date().toISOString() });
       return res.status(201).json(inserted);
     }
   } catch (err: any) {
-    console.error('[Brokers] Save error:', err);
+    logger.error('[Brokers] Save error', { code: err?.code, message: err?.message });
+    if (isMissingEncryptionKeyError(err)) {
+      return res.status(503).json({ error: 'Broker credential encryption is not configured on the server.' });
+    }
     res.status(500).json({ error: 'Failed to save broker configuration' });
   }
 });
@@ -131,15 +207,17 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response): Promise<
 // :broker is the broker NAME ('angelone', 'dhan', etc.), never the UUID
 router.delete('/:broker', authenticate, async (req: AuthRequest, res: Response) => {
   try {
-    const broker = String(req.params.broker);
+    const broker = String(req.params.broker).trim().toLowerCase();
     await prisma.brokerConnection.deleteMany({
       where: { userId: req.userId!, broker },
     });
     if (broker === 'dhan') {
-      flowDataWorker.reloadProvider().catch(err => console.error('[Brokers] Flow provider reload error:', err));
+      flowDataWorker.reloadProvider().catch(err => logger.warn('[Brokers] Flow provider reload error', { message: err?.message }));
     }
+    void emitCrmEvent({ event: 'broker.disconnected', userId: req.userId, broker });
     res.json({ success: true });
   } catch (err: any) {
+    logger.error('[Brokers] Delete error', { code: err?.code, message: err?.message });
     res.status(500).json({ error: 'Failed to delete broker configuration' });
   }
 });
@@ -148,12 +226,13 @@ router.delete('/:broker', authenticate, async (req: AuthRequest, res: Response) 
 // For non-Angel-One brokers: manual token update
 router.patch('/:broker/token', authenticate, async (req: AuthRequest, res: Response): Promise<any> => {
   try {
-    const broker = String(req.params.broker);
+    const broker = String(req.params.broker).trim().toLowerCase();
     const { apiKey } = req.body;
     if (!apiKey) return res.status(400).json({ error: 'New token (apiKey) is required' });
 
     const conn = await prisma.brokerConnection.findFirst({
       where: { userId: req.userId!, broker },
+      select: { id: true },
     });
     if (!conn) return res.status(404).json({ error: 'Broker connection not found' });
 
@@ -162,23 +241,25 @@ router.patch('/:broker/token', authenticate, async (req: AuthRequest, res: Respo
       data: { apiKey: protectBrokerField(apiKey), isActive: true },
     });
     if (broker === 'dhan') {
-      flowDataWorker.reloadProvider().catch(err => console.error('[Brokers] Flow provider reload error:', err));
+      flowDataWorker.reloadProvider().catch(err => logger.warn('[Brokers] Flow provider reload error', { message: err?.message }));
     }
+    void emitCrmEvent({ event: 'broker.disconnected', userId: req.userId, broker });
     res.json({ success: true });
   } catch (err: any) {
+    logger.error('[Brokers] Token update error', { code: err?.code, message: err?.message });
+    if (isMissingEncryptionKeyError(err)) {
+      return res.status(503).json({ error: 'Broker credential encryption is not configured on the server.' });
+    }
     res.status(500).json({ error: 'Failed to update token' });
   }
 });
-
-import { ContextService } from '../lib/ai/ContextService';
-import { CoachMemoryWriter } from '../services/CoachMemoryWriter';
 
 // ─── POST /api/brokers/sync/:broker ──────────────────────────────────────────
 // :broker is always the broker providerId (e.g. 'dhan', 'angelone', 'delta_exchange').
 // The route itself has ZERO knowledge of any specific broker.
 // All broker-specific logic lives in server/src/lib/brokers/BrokerAdapterRegistry.ts
-router.post('/sync/:broker', authenticate, async (req: AuthRequest, res: Response): Promise<any> => {
-  const broker  = String(req.params.broker);
+router.post('/sync/:broker', authenticate, brokerRateLimiter, async (req: AuthRequest, res: Response): Promise<any> => {
+  const broker  = String(req.params.broker).trim().toLowerCase();
   const lockKey = `${req.userId!}:${broker}`;
 
   const acquired = await lockService.acquireSyncLock(lockKey);
@@ -356,7 +437,7 @@ router.post('/sync/:broker', authenticate, async (req: AuthRequest, res: Respons
     for (const t of tradesToInsert) {
       if (t._ruleViolations?.length > 0) {
         for (const v of t._ruleViolations) {
-          await createNotification({
+          await safeCreateNotification({
             userId: req.userId!, title: 'Risk Limit Exceeded',
             description: `${t.symbol}: ${v}`, category: 'Risk', priority: 'Critical',
             actionLabel: 'Review Rules', actionUrl: '/app/settings',
@@ -366,7 +447,7 @@ router.post('/sync/:broker', authenticate, async (req: AuthRequest, res: Respons
     }
 
     const total = tradesToInsert.length + tradesToUpdate.length;
-    await createNotification({
+    await safeCreateNotification({
       userId: req.userId!,
       title:  'Trade Sync Completed',
       description: `Synced ${total} trade${total !== 1 ? 's' : ''} from ${broker.toUpperCase()}.`,
@@ -376,13 +457,25 @@ router.post('/sync/:broker', authenticate, async (req: AuthRequest, res: Respons
 
     res.json({ success: true, count: total });
   } catch (err: any) {
-    console.error('[Sync] Unhandled error:', err);
-    await createNotification({
+    logger.error('[Sync] Unhandled error', { broker, code: err?.code, message: err?.message });
+    await safeCreateNotification({
       userId: req.userId!,
       title:  'Trade Sync Failed',
       description: `Failed to sync from ${broker.toUpperCase()}: ${err.message}`,
       category: 'Trading', priority: 'Critical', actionLabel: 'Retry Sync',
     });
+    void emitCrmEvent({
+      event: 'broker.sync_failed',
+      userId: req.userId,
+      broker,
+      reason: String(err?.message || 'Broker synchronization failed.'),
+    });
+    if (isMissingEncryptionKeyError(err)) {
+      return res.status(503).json({ error: 'Broker credential encryption is not configured on the server.' });
+    }
+    if (isInvalidEncryptedCredentialError(err)) {
+      return res.status(400).json({ error: 'Stored broker credentials could not be read. Please reconnect this broker.' });
+    }
     res.status(500).json({ error: err.message || 'Failed to sync trades' });
   } finally {
     await lockService.releaseSyncLock(lockKey);

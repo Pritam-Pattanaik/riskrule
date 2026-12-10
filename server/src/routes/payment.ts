@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from '../db';
 import { authenticate, authenticateAccountRecovery, AuthRequest } from '../middleware/auth';
+import { paymentRateLimiter } from '../middleware/rateLimiters';
 import { logger } from '../lib/logger';
 import {
   getRazorpay,
@@ -19,6 +20,7 @@ import {
   expireLapsedOrgSubscriptions,
 } from '../services/billing';
 import { config } from '../config/env';
+import { emitCrmEvent } from '../services/crmWebhook';
 import { requireOrgRoles } from '../middleware/orgAccess';
 import {
   ORG_PLAN_CONFIG,
@@ -30,6 +32,7 @@ import {
 } from '../lib/orgBilling';
 
 const router = Router();
+router.use((req, res, next) => (req.path === '/webhook' ? next() : paymentRateLimiter(req, res, next)));
 
 // ─── POST /api/payment/create-order ──────────────────────────────────────────
 // Creates a Razorpay Order for a one-time plan payment.
@@ -468,6 +471,7 @@ router.post('/cancel', authenticate, async (req: AuthRequest, res: Response): Pr
     }
 
     logger.info(`[Payment] Subscription cancelled: user=${userId}`);
+    void emitCrmEvent({ event: 'subscription.cancelled', userId });
 
     res.json({ success: true, message: 'Subscription cancelled successfully', plan: 'FREE' });
   } catch (err: any) {

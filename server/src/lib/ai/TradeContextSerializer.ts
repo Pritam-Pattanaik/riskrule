@@ -3,6 +3,7 @@
  * Converts raw Trade entities into ultra-compact, token-dense strings.
  * Reduces token consumption by >60% while maintaining 100% factual accuracy.
  */
+import { redactPII, sanitizePromptText } from './promptGuard';
 
 export class TradeContextSerializer {
   /**
@@ -11,8 +12,8 @@ export class TradeContextSerializer {
    */
   static serializeTrade(trade: any): string {
     const dateStr = trade.date ? new Date(trade.date).toISOString().split('T')[0].substring(5) : 'N/A';
-    const symbol = trade.symbol || 'SYM';
-    const direction = trade.direction ? trade.direction.toUpperCase() : '';
+    const symbol = redactPII(sanitizePromptText(trade.symbol || 'SYM', 32)) || 'SYM';
+    const direction = trade.direction ? sanitizePromptText(trade.direction, 16).toUpperCase() : '';
     const pnl = parseFloat(trade.netPnl || trade.pnl || '0');
     const outcome = pnl > 0 ? 'WIN' : pnl < 0 ? 'LOSS' : 'BE';
     const formattedPnl = `${pnl >= 0 ? '+' : ''}₹${Math.round(pnl).toLocaleString('en-IN')}`;
@@ -21,7 +22,7 @@ export class TradeContextSerializer {
       : 'Unrated';
     
     const mistakes = Array.isArray(trade.mistakes) && trade.mistakes.length > 0
-      ? trade.mistakes.join(', ')
+      ? redactPII(sanitizePromptText(trade.mistakes.join(', '), 160))
       : 'None';
 
     const parts = [
