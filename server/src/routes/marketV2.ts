@@ -18,6 +18,7 @@
  *   GET  /api/market/news             — Market news from Yahoo Finance RSS
  *   GET  /api/market/ai-summary       — AI-generated market summary (SSE stream)
  *   GET  /api/market/calendar         — Economic calendar events
+ *   GET  /api/market/holidays         — NSE/BSE annual trading holidays
  *   GET  /api/market/health           — Provider health status
  */
 
@@ -164,25 +165,29 @@ router.get('/news', authenticate, newsRateLimit, async (req: AuthRequest, res: R
       }
     } catch { /* ignore cache read error */ }
 
-    // Fetch processed news from the News Engine
-    // We only want items that have passed triage (relevant=true).
-    const rawItems = await pipelineDb.newsRawItem.findMany({
-      where: {
-        status: { in: ['TRIAGED', 'SCORED', 'DELIVERED'] },
-        triage: { relevant: true },
-        ...(symbol ? {
-          OR: [
-            { headline: { contains: symbol, mode: 'insensitive' } },
-            { body: { contains: symbol, mode: 'insensitive' } }
-          ]
-        } : {})
-      },
-      include: {
-        triage: true,
-      },
-      orderBy: { publishedAt: 'desc' },
-      take: limit,
-    });
+    // Fetch processed news from the News Engine (degrades cleanly to live RSS when pipeline DB is unreachable).
+    let rawItems: any[] = [];
+    try {
+      rawItems = await pipelineDb.newsRawItem.findMany({
+        where: {
+          status: { in: ['TRIAGED', 'SCORED', 'DELIVERED'] },
+          triage: { relevant: true },
+          ...(symbol ? {
+            OR: [
+              { headline: { contains: symbol, mode: 'insensitive' } },
+              { body: { contains: symbol, mode: 'insensitive' } }
+            ]
+          } : {})
+        },
+        include: {
+          triage: true,
+        },
+        orderBy: { publishedAt: 'desc' },
+        take: limit,
+      });
+    } catch {
+      rawItems = [];
+    }
 
     // If no triaged news found in DB, fallback to live market news feeds
     if (rawItems.length === 0) {
@@ -286,6 +291,20 @@ router.get('/calendar', authenticate, async (req: AuthRequest, res: Response): P
   } catch (err: any) {
     logger.error(`[Market Routes] GET /calendar error: ${err.message}`);
     res.status(500).json({ error: 'Calendar data unavailable' });
+  }
+});
+
+// ─── Trading Holidays ─────────────────────────────────────────────────────────
+
+router.get('/holidays', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const rawYear = req.query.year ? parseInt(String(req.query.year), 10) : new Date().getFullYear();
+    const year = Number.isInteger(rawYear) && rawYear >= 2020 && rawYear <= 2100 ? rawYear : new Date().getFullYear();
+    const holidays = await economicCalendarService.getMarketHolidays(year);
+    res.json({ year, holidays, count: holidays.length });
+  } catch (err: any) {
+    logger.error(`[Market Routes] GET /holidays error: ${err.message}`);
+    res.status(500).json({ error: 'Holiday schedule unavailable' });
   }
 });
 

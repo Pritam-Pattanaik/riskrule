@@ -24,7 +24,9 @@ import { AIRouter } from '../lib/ai/AIRouter';
 
 // Circuit breaker for repeated AI summary failures
 let marketAiCbUntil = 0;
-const MARKET_AI_CB_MS = 2 * 60 * 1000; // 2-minute cooldown
+let lastMarketAiRateLimitWarnAt = 0;
+let warnedMissingAiProvider = false;
+const MARKET_AI_CB_MS = 10 * 60 * 1000; // 10-minute cooldown after 429
 
 // ─── Context Builder ─────────────────────────────────────────────────────────
 
@@ -156,7 +158,10 @@ export class MarketAIService {
 
   async generateSummaryJSON(): Promise<MarketSummaryData | null> {
     if (!isAnyAIProviderConfigured()) {
-      logger.warn('[MarketAI] No AI provider key set — AI summary unavailable');
+      if (!warnedMissingAiProvider) {
+        warnedMissingAiProvider = true;
+        logger.warn('[MarketAI] No AI provider key set — AI summary unavailable');
+      }
       return null;
     }
 
@@ -232,14 +237,20 @@ export class MarketAIService {
 
       } catch (err: any) {
         attempt++;
-        logger.warn(`[MarketAI] AI attempt ${attempt} failed: ${err.message}`);
-        const is429 = err?.status === 429 || err?.message?.includes('429') || err?.message?.includes('Rate limit');
+        const rawMsg = String(err?.message || 'Unknown error');
+        const is429 = err?.status === 429 || rawMsg.includes('429') || rawMsg.includes('Rate limit');
         if (is429) {
           marketAiCbUntil = Date.now() + MARKET_AI_CB_MS;
-          logger.warn(`[MarketAI] Rate limit — circuit breaker active. Serving rule-based fallback.`);
+          const now = Date.now();
+          if (now - lastMarketAiRateLimitWarnAt >= MARKET_AI_CB_MS) {
+            lastMarketAiRateLimitWarnAt = now;
+            logger.warn('[MarketAI] AI rate-limited (429) — serving rule-based fallback for 10m.');
+          }
           this.isGenerating = false;
           return this.generateRuleBasedFallback(quotes);
         }
+        const shortErr = rawMsg.split(/\r?\n/)[0].slice(0, 140);
+        logger.warn(`[MarketAI] AI attempt ${attempt} failed: ${shortErr}`);
         if (attempt >= maxRetries) {
           logger.error(`[MarketAI] AI failed after ${maxRetries} attempts — serving rule-based fallback`);
           this.isGenerating = false;

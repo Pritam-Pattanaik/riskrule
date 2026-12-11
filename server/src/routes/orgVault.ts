@@ -11,6 +11,7 @@ import {
   getOrgAssetSignedReadUrl,
   requestOrgUploadUrl,
 } from '../services/r2VaultService';
+import { invalidateOrgDataCache } from '../lib/runtimeCache';
 
 const router = Router();
 router.use(vaultRateLimiter);
@@ -71,6 +72,7 @@ router.post('/confirm', authenticate, requireOrgContext, async (req: AuthRequest
       assetId: parsed.data.assetId,
     });
 
+    invalidateOrgDataCache(req.orgId!);
     res.json({ asset: confirmed });
   } catch (err: any) {
     if (err instanceof VaultError) {
@@ -163,6 +165,7 @@ router.delete('/:id', authenticate, requireOrgContext, async (req: AuthRequest, 
       orgRole: req.orgRole!,
       assetId: String(req.params.id),
     });
+    invalidateOrgDataCache(req.orgId!);
     res.json({ success: true });
   } catch (err: any) {
     if (err instanceof VaultError) {

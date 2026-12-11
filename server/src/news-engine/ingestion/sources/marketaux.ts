@@ -1,5 +1,7 @@
 import { logger } from '../../../lib/logger';
 
+let warnedMissingApiKey = false;
+
 export async function fetchMarketAux(): Promise<Array<{
   headline: string;
   body?: string;
@@ -10,7 +12,10 @@ export async function fetchMarketAux(): Promise<Array<{
 }>> {
   const apiKey = process.env.MARKETAUX_API_KEY;
   if (!apiKey) {
-    logger.warn('[SourceRegistry:MarketAux] MARKETAUX_API_KEY is not set');
+    if (!warnedMissingApiKey) {
+      warnedMissingApiKey = true;
+      logger.warn('[SourceRegistry:MarketAux] MARKETAUX_API_KEY is not set — skipping MarketAux polling');
+    }
     return [];
   }
 

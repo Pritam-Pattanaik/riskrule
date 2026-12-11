@@ -10,7 +10,7 @@
  */
 
 import { createHash } from 'crypto';
-import { pipelineDb } from '../../db/pipeline';
+import { pipelineDb, formatShortDbError, isPipelineDbConnectivityError } from '../../db/pipeline';
 import { logger } from '../../lib/logger';
 
 /**
@@ -41,7 +41,7 @@ export async function isDuplicate(hash: string): Promise<boolean> {
     return existing !== null;
   } catch (err: any) {
     // On DB error, allow the item through (fail open — better to have duplicates than lose items)
-    logger.warn(`[Deduper] DB check failed for hash ${hash.slice(0, 8)}…: ${err.message}. Allowing through.`);
+    logger.warn(`[Deduper] DB check failed for hash ${hash.slice(0, 8)}…: ${formatShortDbError(err)}. Allowing through.`);
     return false;
   }
 }
@@ -59,7 +59,10 @@ export async function getExistingHashes(hashes: string[]): Promise<Set<string>> 
     });
     return new Set(existing.map((e) => e.dedupeHash));
   } catch (err: any) {
-    logger.warn(`[Deduper] Batch check failed: ${err.message}`);
+    if (isPipelineDbConnectivityError(err)) {
+      throw err;
+    }
+    logger.warn(`[Deduper] Batch check failed: ${formatShortDbError(err)}`);
     return new Set();
   }
 }

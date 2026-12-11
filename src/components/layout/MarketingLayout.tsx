@@ -1,16 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { lazy, Suspense, useState, useEffect } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { Menu, X, ArrowRight } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { cn } from '../../lib/cn';
 import { normalizePagePath } from '../../lib/siteMetadata';
-import { motion, AnimatePresence } from 'framer-motion';
+import { preloadRouteChunks } from '../../lib/prefetch';
 import { Logo } from '../ui/Logo';
 import { useUIStore } from '../../stores/uiStore';
-import BetaModal from '../marketing/BetaModal';
-import ChatbotWidget from '../chatbot/ChatbotWidget';
 import { useCookieConsent } from '../cookies/cookieConsentContext';
 import { container, btnPrimary } from '../marketing/MarketingBits';
+
+const BetaModal = lazy(() => import('../marketing/BetaModal'));
+const ChatbotWidget = lazy(() => import('../chatbot/ChatbotWidget'));
 
 const navLinks = [
   { name: 'Workspace', path: '/workspace' },
@@ -61,9 +62,11 @@ export default function MarketingLayout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [pastHero, setPastHero] = useState(false);
+  const [chatbotReady, setChatbotReady] = useState(false);
   const location = useLocation();
   const { user } = useAuthStore();
-  const { setBetaModalOpen } = useUIStore();
+  const betaModalOpen = useUIStore(state => state.betaModalOpen);
+  const setBetaModalOpen = useUIStore(state => state.setBetaModalOpen);
   const { bannerVisible, openSettings } = useCookieConsent();
   const path = normalizePagePath(location.pathname);
   const isLandingOrPricing = path === '/' || path === '/pricing';
@@ -98,6 +101,19 @@ export default function MarketingLayout() {
     }
     setMobileMenuOpen(false);
   }, [location.pathname, location.hash]);
+
+  useEffect(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(() => setChatbotReady(true), { timeout: 1200 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => setChatbotReady(true), 600);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -139,6 +155,7 @@ export default function MarketingLayout() {
               <Link
                 key={link.path}
                 to={link.path}
+                onMouseEnter={() => preloadRouteChunks(link.path)}
                 aria-current={isActive(link.path) ? 'page' : undefined}
                 className={cn(
                   quietLink,
@@ -162,8 +179,8 @@ export default function MarketingLayout() {
                   {path !== '/' && <button onClick={() => setBetaModalOpen(true)} className={cn(quietLink, 'hidden px-3 py-2 2xl:inline')}>
                     Join the beta
                   </button>}
-                  <Link to="/login" className={cn(quietLink, 'px-3 py-2')}>Sign in</Link>
-                  <Link to="/signup" className={cn(btnPrimary, 'h-10 px-4 text-sm')}>Start free</Link>
+                  <Link to="/login" onMouseEnter={() => preloadRouteChunks('/login')} className={cn(quietLink, 'px-3 py-2')}>Sign in</Link>
+                  <Link to="/signup" onMouseEnter={() => preloadRouteChunks('/signup')} className={cn(btnPrimary, 'h-10 px-4 text-sm')}>Start free</Link>
                 </>
               )}
             </div>
@@ -181,19 +198,14 @@ export default function MarketingLayout() {
         </div>
       </header>
 
-      <AnimatePresence>
-        {mobileMenuOpen && (
-          <motion.div
-            id="mobile-navigation"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed inset-0 z-40 flex flex-col justify-between overflow-y-auto bg-canvas px-5 pb-10 pt-24 lg:hidden"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Navigation"
-          >
+      {mobileMenuOpen && (
+        <div
+          id="mobile-navigation"
+          className="fixed inset-0 z-40 flex animate-fade-in flex-col justify-between overflow-y-auto bg-canvas px-5 pb-10 pt-24 lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation"
+        >
             <nav className="flex flex-col" aria-label="Mobile">
               {navLinks.map(link => (
                 <Link
@@ -238,9 +250,8 @@ export default function MarketingLayout() {
                 </>
               )}
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
 
       <main id="main-content" tabIndex={-1} className="mt-16 flex-1 scroll-mt-16 outline-none">
         <Outlet />
@@ -299,22 +310,24 @@ export default function MarketingLayout() {
       </footer>
 
       {/* Phones only: a persistent way to start once the hero has scrolled away. */}
-      <AnimatePresence>
-        {showMobileSignup && (
-          <motion.div
-            initial={{ y: 80, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: 80, opacity: 0 }}
-            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed inset-x-0 bottom-0 z-30 border-t border-primary/10 bg-canvas/90 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur-xl sm:hidden"
-          >
-            <Link to="/signup" className={cn(btnPrimary, 'w-full')}>Start free</Link>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {showMobileSignup && (
+        <div
+          className="fixed inset-x-0 bottom-0 z-30 animate-fade-in border-t border-primary/10 bg-canvas/90 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur-xl sm:hidden"
+        >
+          <Link to="/signup" className={cn(btnPrimary, 'w-full')}>Start free</Link>
+        </div>
+      )}
 
-      <BetaModal />
-      <ChatbotWidget liftOnMobile={showMobileSignup} />
+      {betaModalOpen && (
+        <Suspense fallback={null}>
+          <BetaModal />
+        </Suspense>
+      )}
+      {chatbotReady && (
+        <Suspense fallback={null}>
+          <ChatbotWidget liftOnMobile={showMobileSignup} />
+        </Suspense>
+      )}
     </div>
   );
 }

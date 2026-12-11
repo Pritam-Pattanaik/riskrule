@@ -15,6 +15,11 @@ import {
   updateOrgMemberStatus,
 } from '../services/orgProvisioning';
 import { resolveEffectiveRulesForUser } from '../services/orgRuleService';
+import { orgLiteCache, invalidateOrgDataCache } from '../lib/runtimeCache';
+
+function teacherBatchCacheScope(req: AuthRequest): string {
+  return req.orgRole === 'TEACHER' ? (req.assignedBatchIds ?? []).slice().sort().join(',') || 'none' : 'all';
+}
 
 const router = Router();
 
@@ -37,6 +42,12 @@ router.get(
       const orgId = req.orgId!;
       const isTeacher = req.orgRole === 'TEACHER';
       const batchFilter = studentBatchScope(req);
+      const cacheKey = `${orgId}:overview:${req.orgRole}:${teacherBatchCacheScope(req)}:${req.orgStatus ?? ''}`;
+      const cached = orgLiteCache.get(cacheKey);
+      if (cached) {
+        res.json(cached);
+        return;
+      }
 
       const [org, studentMembers, activeStaffCount, batchCount] = await Promise.all([
         prisma.organization.findUnique({
@@ -165,7 +176,7 @@ router.get(
           ? Math.round(scored.reduce((s, c) => s + (c.avgDisciplineScore ?? 0), 0) / scored.length)
           : null;
 
-      res.json({
+      const payload = {
         organization: {
           ...org,
           status: req.orgStatus ?? org.status,
@@ -183,7 +194,9 @@ router.get(
           avgDisciplineScore,
         },
         redFlagRadar,
-      });
+      };
+      orgLiteCache.set(cacheKey, payload);
+      res.json(payload);
     } catch (err: any) {
       res.status(500).json({ error: 'Failed to load organization overview' });
     }
@@ -208,6 +221,13 @@ router.get(
 
       if (isTeacher && batchId && !(req.assignedBatchIds ?? []).includes(batchId)) {
         res.status(403).json({ error: 'Forbidden: batch is outside your assignment' });
+        return;
+      }
+
+      const studentsCacheKey = `${orgId}:students:${req.orgRole}:${batchId ?? 'all'}:${teacherBatchCacheScope(req)}`;
+      const cachedStudents = orgLiteCache.get(studentsCacheKey);
+      if (cachedStudents) {
+        res.json(cachedStudents);
         return;
       }
 
@@ -318,7 +338,9 @@ router.get(
         };
       });
 
-      res.json({ students });
+      const payload = { students };
+      orgLiteCache.set(studentsCacheKey, payload);
+      res.json(payload);
     } catch (err: any) {
       res.status(500).json({ error: 'Failed to load organization students' });
     }
@@ -354,6 +376,7 @@ router.post(
         ...parsed.data,
       });
 
+      invalidateOrgDataCache(req.orgId!);
       res.status(201).json({ credential });
     } catch (err: any) {
       if (err instanceof ProvisionError) {
@@ -399,6 +422,7 @@ router.post(
         ...parsed.data,
       });
 
+      invalidateOrgDataCache(req.orgId!);
       res.status(201).json({ count: credentials.length, credentials });
     } catch (err: any) {
       if (err instanceof ProvisionError) {
@@ -551,6 +575,7 @@ router.patch(
         status,
       });
 
+      invalidateOrgDataCache(req.orgId!);
       res.json({ member: updated });
     } catch (err: any) {
       if (err instanceof ProvisionError) {
@@ -575,6 +600,7 @@ router.post(
         memberId: String(req.params.memberId),
         newPassword: req.body?.newPassword,
       });
+      invalidateOrgDataCache(req.orgId!);
       res.json(result);
     } catch (err: any) {
       if (err instanceof ProvisionError) {
@@ -659,6 +685,7 @@ router.post(
         ...parsed.data,
       });
 
+      invalidateOrgDataCache(req.orgId!);
       res.status(201).json({ credential });
     } catch (err: any) {
       if (err instanceof ProvisionError) {
@@ -717,6 +744,7 @@ router.post(
           description,
         },
       });
+      invalidateOrgDataCache(req.orgId!);
       res.status(201).json({ batch });
     } catch (err: any) {
       if (err?.code === 'P2002') {
@@ -779,6 +807,7 @@ router.put(
         create: { batchId, ...data },
       });
 
+      invalidateOrgDataCache(req.orgId!);
       res.json({ ruleTemplate: template });
     } catch (err: any) {
       res.status(500).json({ error: 'Failed to update batch rules' });
@@ -831,6 +860,7 @@ router.post(
         });
       }
 
+      invalidateOrgDataCache(req.orgId!);
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: 'Failed to assign members to batch' });
@@ -882,6 +912,7 @@ router.put(
           details: JSON.stringify({ organizationId, batchIds }),
         } });
       });
+      invalidateOrgDataCache(organizationId);
       res.json({ batchIds });
     } catch (error) {
       if (error instanceof ProvisionError) {
@@ -902,6 +933,12 @@ router.get(
     try {
       const orgId = req.orgId!;
       const isTeacher = req.orgRole === 'TEACHER';
+      const analyticsCacheKey = `${orgId}:analytics:${req.orgRole}:${teacherBatchCacheScope(req)}`;
+      const cachedAnalytics = orgLiteCache.get(analyticsCacheKey);
+      if (cachedAnalytics) {
+        res.json(cachedAnalytics);
+        return;
+      }
 
       const [org, students] = await Promise.all([
         prisma.organization.findUnique({
@@ -955,11 +992,13 @@ router.get(
         }];
       }).sort((a, b) => b.avgDisciplineScore - a.avgDisciplineScore || a.orgLoginId.localeCompare(b.orgLoginId)).slice(0, 25);
 
-      res.json({
+      const payload = {
         topMistakes,
         leaderboardEnabled: Boolean(org?.leaderboardEnabled),
         leaderboard,
-      });
+      };
+      orgLiteCache.set(analyticsCacheKey, payload);
+      res.json(payload);
     } catch (err: any) {
       res.status(500).json({ error: 'Failed to load organization analytics' });
     }
@@ -992,6 +1031,7 @@ router.patch(
           logoR2Key: true,
         },
       });
+      invalidateOrgDataCache(req.orgId!);
       res.json({ organization: updated });
     } catch (err: any) {
       res.status(500).json({ error: 'Failed to update organization settings' });

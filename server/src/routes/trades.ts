@@ -6,6 +6,7 @@ import { computeDailyDisciplineSummaries } from '../lib/discipline/disciplineSum
 import { createNotification } from '../services/notificationService';
 import { CoachMemoryWriter } from '../services/CoachMemoryWriter';
 import { ContextService } from '../lib/ai/ContextService';
+import { dashboardTradesCache, invalidateUserTradingData, orgScopeKey } from '../lib/runtimeCache';
 
 const router = Router();
 const tradeScope = (req: AuthRequest) => ({ userId: req.userId!, organizationId: req.orgId ?? null });
@@ -23,6 +24,13 @@ async function canAssignStrategy(req: AuthRequest, value: unknown): Promise<bool
 // GET /api/trades/summary/daily
 router.get('/summary/daily', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    const cacheKey = `${orgScopeKey(req.orgId)}:${req.userId!}:daily:${String(req.query.from || 'all')}`;
+    const cached = dashboardTradesCache.get(cacheKey);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+
     const fromDate = req.query.from ? new Date(req.query.from as string) : undefined;
     const trades = await prisma.trade.findMany({
       where: {
@@ -39,6 +47,7 @@ router.get('/summary/daily', authenticate, async (req: AuthRequest, res: Respons
       orderBy: { date: 'asc' }
     });
     const summaries = computeDailyDisciplineSummaries(trades);
+    dashboardTradesCache.set(cacheKey, summaries);
     res.json(summaries);
   } catch (err: any) {
     console.error('Get daily summaries error:', err);
@@ -51,6 +60,12 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response): Promise<v
   try {
     const limit = req.query.limit ? Math.min(Math.max(Number(req.query.limit), 1), 500) : undefined;
     const skip = req.query.skip ? Math.max(Number(req.query.skip), 0) : undefined;
+    const cacheKey = `${orgScopeKey(req.orgId)}:${req.userId!}:list:${limit ?? 'all'}:${skip ?? 0}`;
+    const cached = dashboardTradesCache.get(cacheKey);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
 
     const result = await prisma.trade.findMany({
       where: tradeScope(req),
@@ -58,6 +73,7 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response): Promise<v
       ...(limit ? { take: limit } : {}),
       ...(skip ? { skip } : {}),
     });
+    dashboardTradesCache.set(cacheKey, result);
     res.json(result);
   } catch (err: any) {
     console.error('Get trades error:', err);
@@ -111,6 +127,7 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response): Promise<
       },
     });
 
+    invalidateUserTradingData(req.userId!, req.orgId);
     res.status(201).json(trade);
 
     // Asynchronous background memory sync & cache invalidation (non-blocking)
@@ -197,6 +214,7 @@ router.patch('/:id', authenticate, async (req: AuthRequest, res: Response): Prom
       });
     }
 
+    invalidateUserTradingData(req.userId!, req.orgId);
     res.json(updated);
 
     // Asynchronous background memory sync & cache invalidation (non-blocking)
@@ -216,6 +234,7 @@ router.delete('/:id', authenticate, async (req: AuthRequest, res: Response): Pro
       where: { id, ...tradeScope(req) },
     });
 
+    invalidateUserTradingData(req.userId!, req.orgId);
     res.json({ success: true });
 
     // Asynchronous background memory sync & cache invalidation (non-blocking)

@@ -7,22 +7,17 @@ import * as dotenv from 'dotenv';
 import path from 'path';
 
 // Support loading .env whether located in server/ or project root
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
-dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
-dotenv.config();
+dotenv.config({ path: path.resolve(__dirname, '../../.env'), quiet: true });
+dotenv.config({ path: path.resolve(__dirname, '../../../.env'), quiet: true });
+dotenv.config({ quiet: true });
 
 import { PrismaClient } from '@prisma/client';
-import { PrismaPg } from '@prisma/adapter-pg';
-import pg from 'pg';
-import { databasePoolConfig } from './poolConfig';
+import { createPrismaAdapter } from './adapterFactory';
 
-// Use the Node.js `pg` driver via Prisma's driver adapter.
-// This makes Prisma connect through Node's TCP stack (which obeys
-// dns.setDefaultResultOrder) instead of its Rust query engine binary
-// (which does its own DNS resolution and picks up broken IPv6 on Windows).
-const pool = new pg.Pool(databasePoolConfig(process.env.DATABASE_URL));
-
-const adapter = new PrismaPg(pool);
+// Use PrismaNeon (@neondatabase/serverless) for *.neon.tech databases so Vercel cold starts
+// run single queries over HTTP fetch without multi-roundtrip TCP/TLS handshakes, falling back
+// transparently to PrismaPg for loopback/local Postgres and test fixtures.
+const adapter = createPrismaAdapter(process.env.DATABASE_URL);
 const prisma = new PrismaClient({ adapter });
 
 export { prisma };

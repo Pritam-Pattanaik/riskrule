@@ -15,10 +15,10 @@ import dotenv from 'dotenv';
 
 // Load .env files first so this module is correct regardless of import order.
 // (dotenv never overrides variables that are already set, e.g. by Vercel.)
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
-dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
-dotenv.config({ path: path.resolve(process.cwd(), '.env') });
-dotenv.config({ path: path.resolve(process.cwd(), 'server/.env') });
+dotenv.config({ path: path.resolve(__dirname, '../../.env'), quiet: true });
+dotenv.config({ path: path.resolve(__dirname, '../../../.env'), quiet: true });
+dotenv.config({ path: path.resolve(process.cwd(), '.env'), quiet: true });
+dotenv.config({ path: path.resolve(process.cwd(), 'server/.env'), quiet: true });
 
 /** SHA-256 hashes of secrets that were committed to source control. Treat as public. */
 const COMPROMISED_SECRET_HASHES = new Set<string>([

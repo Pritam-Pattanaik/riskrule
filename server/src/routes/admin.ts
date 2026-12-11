@@ -5,6 +5,7 @@ import { prisma } from '../db';
 import { authenticate, requireRoles, AuthRequest } from '../middleware/auth';
 import { adminRateLimiter } from '../middleware/rateLimiters';
 import { sanitizeBrokerConnection } from '../lib/crypto';
+import { invalidateUserAuthCache, invalidateAllStrategiesCache, invalidateOrgDataCache } from '../lib/runtimeCache';
 
 const router = Router();
 router.use(adminRateLimiter);
@@ -68,6 +69,9 @@ router.patch('/users/:id/role', authenticate, requireRoles(['SUPER_ADMIN']), asy
       });
       return { status: 200, data: { ...existing, role } };
     });
+    if (result.status === 200) {
+      invalidateUserAuthCache(targetUserId);
+    }
     res.status(result.status).json(result.data);
   } catch (err: any) {
     console.error('Update user role error:', err);
@@ -337,6 +341,9 @@ router.delete('/users/:id', authenticate, requireRoles(['SUPER_ADMIN']), async (
       });
       return { status: 200, data: { success: true } };
     });
+    if (result.status === 200) {
+      invalidateUserAuthCache(id.data);
+    }
     res.status(result.status).json(result.data);
   } catch (err: any) {
     if (err?.code === 'P2003') {
@@ -380,11 +387,13 @@ function tradeWhere(filters: z.infer<typeof adminTradeFilters>): Prisma.TradeWhe
       date: { ...(startDate && { gte: new Date(startDate) }), ...(end && (endDay ? { lt: end } : { lte: end })) },
     }),
     ...((minPnl !== undefined || maxPnl !== undefined) && { netPnl: { gte: minPnl, lte: maxPnl } }),
-    ...(search && { OR: [
-      { symbol: { contains: search, mode: 'insensitive' } },
-      { user: { fullName: { contains: search, mode: 'insensitive' } } },
-      { user: { email: { contains: search, mode: 'insensitive' } } },
-    ] }),
+    ...(search && {
+      OR: [
+        { symbol: { contains: search, mode: 'insensitive' } },
+        { user: { fullName: { contains: search, mode: 'insensitive' } } },
+        { user: { email: { contains: search, mode: 'insensitive' } } },
+      ]
+    }),
   };
 }
 
@@ -776,6 +785,7 @@ router.post('/strategies/default', authenticate, requireRoles(['SUPER_ADMIN']), 
       }
     });
 
+    invalidateAllStrategiesCache();
     res.status(201).json({
       ...strategy,
       tradesCount: 0,
@@ -884,6 +894,7 @@ router.patch('/strategies/:id', authenticate, requireRoles(['SUPER_ADMIN']), asy
       }
     });
 
+    invalidateAllStrategiesCache();
     res.json(updated);
   } catch (err: any) {
     console.error('Admin update strategy error:', err);
@@ -927,6 +938,7 @@ router.delete('/strategies/:id', authenticate, requireRoles(['SUPER_ADMIN']), as
       }
     });
 
+    invalidateAllStrategiesCache();
     res.json({ success: true });
   } catch (err: any) {
     console.error('Admin delete strategy error:', err);
@@ -1390,8 +1402,8 @@ router.get('/organizations', authenticate, requireRoles(['SUPER_ADMIN', 'ADMIN']
     const search = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const status = organizationStatusSchema.optional().safeParse(req.query.status);
     if (!Number.isInteger(page) || page < 1 || page > 100_000 ||
-        !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100 || search.length > 100 ||
-        !status.success || (req.query.q !== undefined && typeof req.query.q !== 'string')) {
+      !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100 || search.length > 100 ||
+      !status.success || (req.query.q !== undefined && typeof req.query.q !== 'string')) {
       res.status(400).json({ error: 'Invalid organization filters.' });
       return;
     }
@@ -1587,6 +1599,7 @@ router.patch('/organizations/:id/controls', authenticate, requireRoles(['SUPER_A
       return org;
     });
 
+    invalidateOrgDataCache(orgId);
     res.json({
       organization: {
         ...updated,

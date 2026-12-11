@@ -1,12 +1,19 @@
 import { Router, Response } from 'express';
 import { prisma } from '../db';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { invalidateUserTradingData, strategiesCache } from '../lib/runtimeCache';
 
 const router = Router();
 
 // GET /api/strategies
 router.get('/', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    const cached = strategiesCache.get(req.userId!);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+
     const strategies = await prisma.strategy.findMany({
       where: {
         OR: [
@@ -44,6 +51,7 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response): Promise<v
       };
     });
 
+    strategiesCache.set(req.userId!, formatted);
     res.json(formatted);
   } catch (err: any) {
     console.error('Get strategies error:', err);
@@ -114,6 +122,7 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response): Promise<
         isActive: true,
       },
     });
+    invalidateUserTradingData(req.userId!, req.orgId);
     res.status(201).json({
       ...strategy,
       tradesCount: 0,
@@ -167,6 +176,7 @@ router.patch('/:id', authenticate, async (req: AuthRequest, res: Response): Prom
     const avgPnl = tradesCount > 0 ? totalPnl / tradesCount : 0;
 
     const { trades, ...rest } = updated;
+    invalidateUserTradingData(req.userId!, req.orgId);
     res.json({
       ...rest,
       tradesCount,
@@ -202,6 +212,7 @@ router.delete('/:id', authenticate, async (req: AuthRequest, res: Response): Pro
       where: { id },
     });
 
+    invalidateUserTradingData(req.userId!, req.orgId);
     res.json({ success: true });
   } catch (err: any) {
     console.error('Delete strategy error:', err);

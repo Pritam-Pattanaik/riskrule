@@ -7,11 +7,20 @@ import { lockService } from '../services/lockService';
 import { createNotification } from '../services/notificationService';
 import { flowDataWorker } from '../flow/workers/FlowDataWorker';
 import { decryptSecret, protectBrokerField } from '../lib/crypto';
+import {
+  evaluateBrokerClientClaim,
+  hashOwnerEmail,
+  isPrismaUniqueConstraintError,
+  normalizeBrokerClientId,
+  normalizeBrokerId,
+  requiresBrokerClientId,
+} from '../lib/brokers/clientBinding';
 import { resolveEffectiveRulesForUser } from '../services/orgRuleService';
 import { logger } from '../lib/logger';
 import { ContextService } from '../lib/ai/ContextService';
 import { CoachMemoryWriter } from '../services/CoachMemoryWriter';
 import { emitCrmEvent } from '../services/crmWebhook';
+import { invalidateUserTradingData } from '../lib/runtimeCache';
 
 const router = Router();
 
@@ -89,13 +98,115 @@ router.get('/', authenticate, async (req: AuthRequest, res: Response) => {
 //   - Daily re-auth is FULLY AUTOMATIC — no user action needed
 //
 // For other brokers: standard flow (apiKey + optional metadata)
+type BrokerDbClient = Pick<typeof prisma, 'brokerClientBinding' | 'brokerConnection'>;
+
+async function verifyBrokerClientOwnership(params: {
+  db: BrokerDbClient;
+  broker: string;
+  normalizedClientId: string;
+  userId: string;
+  emailHash: string;
+}) {
+  const { db, broker, normalizedClientId, userId, emailHash } = params;
+  const [bindingByClientId, bindingByUserBroker, legacyOther] = await Promise.all([
+    db.brokerClientBinding.findUnique({
+      where: { unique_broker_client_id: { broker, normalizedClientId } },
+    }),
+    db.brokerClientBinding.findUnique({
+      where: { unique_user_broker_binding: { userId, broker } },
+    }),
+    db.brokerConnection.findFirst({
+      where: {
+        broker,
+        clientId: { equals: normalizedClientId, mode: 'insensitive' },
+        userId: { not: userId },
+      },
+      select: { id: true },
+    }),
+  ]);
+
+  const decision = evaluateBrokerClientClaim({
+    broker,
+    normalizedClientId,
+    currentUserId: userId,
+    currentEmailHash: emailHash,
+    bindingByClientId,
+    bindingByUserBroker,
+    legacyOtherConnectionExists: Boolean(legacyOther),
+  });
+
+  return { decision, bindingByClientId, bindingByUserBroker };
+}
+
+async function saveBrokerConnectionWithFallback(params: {
+  tx: BrokerDbClient;
+  userId: string;
+  broker: string;
+  existingId: string | null;
+  dbData: {
+    accountAlias: string | null;
+    apiKey: string | null;
+    apiSecret: string | null;
+    clientId: string | null;
+    metadata: string | null;
+    accessToken: string | null;
+    refreshToken: string | null;
+    isActive: boolean;
+  };
+}) {
+  const { tx, userId, broker, existingId, dbData } = params;
+  const runWrite = async (data: typeof dbData | Omit<typeof dbData, 'accountAlias'>, select: typeof SAFE_BROKER_SELECT | typeof LEGACY_BROKER_SELECT) => {
+    if (existingId) {
+      return tx.brokerConnection.update({ where: { id: existingId }, data, select });
+    }
+    return tx.brokerConnection.create({ data: { userId, broker, ...data }, select });
+  };
+
+  try {
+    return await runWrite(dbData, SAFE_BROKER_SELECT);
+  } catch (err: any) {
+    if (err?.code === 'P2022') {
+      const { accountAlias: _ignored, ...legacyData } = dbData;
+      const legacyRecord = await runWrite(legacyData, LEGACY_BROKER_SELECT);
+      return { ...legacyRecord, accountAlias: null };
+    }
+    throw err;
+  }
+}
+
 router.post('/', authenticate, brokerRateLimiter, async (req: AuthRequest, res: Response): Promise<any> => {
   try {
     const { broker: rawBroker, apiKey, apiSecret, clientId, mpin, totpSecret, metadata, accountAlias } = req.body;
-    const broker = typeof rawBroker === 'string' ? rawBroker.trim().toLowerCase() : '';
+    const broker = normalizeBrokerId(rawBroker);
 
     if (!broker || !apiKey) {
       return res.status(400).json({ error: 'Broker and API Key are required' });
+    }
+
+    const requiresClient = requiresBrokerClientId(broker);
+    const normalizedClientId = normalizeBrokerClientId(clientId);
+    if (requiresClient && !normalizedClientId) {
+      return res.status(400).json({ error: 'Client ID is required for this broker.' });
+    }
+
+    const currentUser = await prisma.user.findUnique({
+      where: { id: req.userId! },
+      select: { email: true },
+    });
+    const currentEmailHash = hashOwnerEmail(currentUser?.email || req.userId!);
+
+    // Pre-check ownership before invoking external broker login (e.g. Angel One).
+    if (requiresClient && normalizedClientId) {
+      const { decision } = await verifyBrokerClientOwnership({
+        db: prisma,
+        broker,
+        normalizedClientId,
+        userId: req.userId!,
+        emailHash: currentEmailHash,
+      });
+      if (!decision.allowed) {
+        return res.status(decision.status).json({ error: decision.error, code: decision.code });
+      }
     }
 
     let accessToken: string | undefined;
@@ -104,17 +215,17 @@ router.post('/', authenticate, brokerRateLimiter, async (req: AuthRequest, res: 
 
     // ── Angel One: Auto-auth on connect ───────────────────────────────────
     if (broker === 'angelone') {
-      if (!clientId)    return res.status(400).json({ error: 'Client Code is required for Angel One.' });
+      if (!normalizedClientId) return res.status(400).json({ error: 'Client Code is required for Angel One.' });
       if (!mpin)        return res.status(400).json({ error: 'MPIN is required for Angel One.' });
       if (!totpSecret)  return res.status(400).json({ error: 'TOTP Secret (Base32) is required for Angel One.' });
 
       try {
         const { loginAngelOne } = await import('../lib/brokers/angelone');
         // loginAngelOne auto-generates TOTP from the Base32 secret internally
-        const tokens = await loginAngelOne(clientId, mpin, totpSecret, apiKey);
+        const tokens = await loginAngelOne(normalizedClientId, mpin, totpSecret, apiKey);
         accessToken  = tokens.jwtToken;
         refreshToken = tokens.refreshToken;
-        logger.info(`[AngelOne] Connected successfully for ${String(clientId).slice(0, 3)}***`);
+        logger.info(`[AngelOne] Connected successfully for ${normalizedClientId.slice(0, 3)}***`);
       } catch (authErr: any) {
         logger.warn(`[AngelOne] Connection failed`, { message: authErr?.message });
         return res.status(400).json({ error: authErr.message });
@@ -126,76 +237,106 @@ router.post('/', authenticate, brokerRateLimiter, async (req: AuthRequest, res: 
       resolvedMetadata = metadata || null;
     }
 
-    // ── Upsert broker connection ───────────────────────────────────────────
-    const existing = await prisma.brokerConnection.findFirst({
-      where: { userId: req.userId!, broker },
-      select: { id: true },
-    });
-
     const dbData = {
-      accountAlias:  accountAlias  || null,
+      accountAlias: accountAlias || null,
       apiKey:       protectBrokerField(apiKey),
       apiSecret:    protectBrokerField(apiSecret),
-      clientId:     clientId  || null,
+      clientId:     requiresClient ? normalizedClientId : (typeof clientId === 'string' && clientId.trim() ? clientId.trim() : null),
       metadata:     protectBrokerField(resolvedMetadata),
       accessToken:  protectBrokerField(accessToken),
       refreshToken: protectBrokerField(refreshToken),
       isActive:     true,
     };
 
-    if (existing) {
-      let updated;
-      try {
-        updated = await prisma.brokerConnection.update({
-          where: { id: existing.id },
-          data: dbData,
-          select: SAFE_BROKER_SELECT,
+    const txOutcome = await prisma.$transaction(async (tx) => {
+      if (requiresClient && normalizedClientId) {
+        const { decision, bindingByClientId, bindingByUserBroker } = await verifyBrokerClientOwnership({
+          db: tx,
+          broker,
+          normalizedClientId,
+          userId: req.userId!,
+          emailHash: currentEmailHash,
         });
-      } catch (err: any) {
-        if (err?.code === 'P2022') {
-          const { accountAlias: _ignored, ...legacyData } = dbData;
-          const legacyUpdated = await prisma.brokerConnection.update({
-            where: { id: existing.id },
-            data: legacyData,
-            select: LEGACY_BROKER_SELECT,
+
+        if (!decision.allowed) {
+          return { conflict: decision };
+        }
+
+        const verifiedOnConnect = broker === 'angelone';
+        if (decision.mode === 'create') {
+          await tx.brokerClientBinding.create({
+            data: {
+              broker,
+              normalizedClientId,
+              userId: req.userId!,
+              ownerEmailHash: currentEmailHash,
+              isVerified: verifiedOnConnect,
+            },
           });
-          updated = { ...legacyUpdated, accountAlias: null };
-        } else {
-          throw err;
+        } else if (decision.mode === 'reattach_deleted_same_email' && bindingByClientId) {
+          if (bindingByUserBroker && bindingByUserBroker.id !== bindingByClientId.id) {
+            await tx.brokerClientBinding.delete({ where: { id: bindingByUserBroker.id } });
+          }
+          await tx.brokerClientBinding.update({
+            where: { id: bindingByClientId.id },
+            data: {
+              userId: req.userId!,
+              isVerified: bindingByClientId.isVerified || verifiedOnConnect,
+            },
+          });
+        } else if (decision.mode === 'replace_unverified' && bindingByUserBroker) {
+          await tx.brokerClientBinding.update({
+            where: { id: bindingByUserBroker.id },
+            data: {
+              normalizedClientId,
+              ownerEmailHash: currentEmailHash,
+              isVerified: verifiedOnConnect,
+            },
+          });
+        } else if (bindingByClientId && verifiedOnConnect && !bindingByClientId.isVerified) {
+          await tx.brokerClientBinding.update({
+            where: { id: bindingByClientId.id },
+            data: { isVerified: true },
+          });
         }
       }
-      if (broker === 'dhan') {
-        flowDataWorker.reloadProvider().catch(err => logger.warn('[Brokers] Flow provider reload error', { message: err?.message }));
-      }
-      void emitCrmEvent({ event: 'broker.connected', userId: req.userId, broker, connectedAt: new Date().toISOString() });
-      return res.json(updated);
-    } else {
-      let inserted;
-      try {
-        inserted = await prisma.brokerConnection.create({
-          data: { userId: req.userId!, broker, ...dbData },
-          select: SAFE_BROKER_SELECT,
-        });
-      } catch (err: any) {
-        if (err?.code === 'P2022') {
-          const { accountAlias: _ignored, ...legacyData } = dbData;
-          const legacyInserted = await prisma.brokerConnection.create({
-            data: { userId: req.userId!, broker, ...legacyData },
-            select: LEGACY_BROKER_SELECT,
-          });
-          inserted = { ...legacyInserted, accountAlias: null };
-        } else {
-          throw err;
-        }
-      }
-      if (broker === 'dhan') {
-        flowDataWorker.reloadProvider().catch(err => logger.warn('[Brokers] Flow provider reload error', { message: err?.message }));
-      }
-      void emitCrmEvent({ event: 'broker.connected', userId: req.userId, broker, connectedAt: new Date().toISOString() });
-      return res.status(201).json(inserted);
+
+      const existing = await tx.brokerConnection.findFirst({
+        where: { userId: req.userId!, broker },
+        select: { id: true },
+      });
+
+      const record = await saveBrokerConnectionWithFallback({
+        tx,
+        userId: req.userId!,
+        broker,
+        existingId: existing?.id ?? null,
+        dbData,
+      });
+
+      return { conflict: null, record, created: !existing };
+    });
+
+    if (txOutcome.conflict) {
+      return res.status(txOutcome.conflict.status).json({
+        error: txOutcome.conflict.error,
+        code: txOutcome.conflict.code,
+      });
     }
+
+    if (broker === 'dhan') {
+      flowDataWorker.reloadProvider().catch(err => logger.warn('[Brokers] Flow provider reload error', { message: err?.message }));
+    }
+    void emitCrmEvent({ event: 'broker.connected', userId: req.userId, broker, connectedAt: new Date().toISOString() });
+    return res.status(txOutcome.created ? 201 : 200).json(txOutcome.record);
   } catch (err: any) {
     logger.error('[Brokers] Save error', { code: err?.code, message: err?.message });
+    if (isPrismaUniqueConstraintError(err)) {
+      return res.status(409).json({
+        error: 'This broker Client ID is already linked to another RiskRule account. Each Client ID can only be used with one email account.',
+        code: 'CLIENT_ID_ALREADY_BOUND',
+      });
+    }
     if (isMissingEncryptionKeyError(err)) {
       return res.status(503).json({ error: 'Broker credential encryption is not configured on the server.' });
     }
@@ -207,9 +348,18 @@ router.post('/', authenticate, brokerRateLimiter, async (req: AuthRequest, res: 
 // :broker is the broker NAME ('angelone', 'dhan', etc.), never the UUID
 router.delete('/:broker', authenticate, async (req: AuthRequest, res: Response) => {
   try {
-    const broker = String(req.params.broker).trim().toLowerCase();
-    await prisma.brokerConnection.deleteMany({
-      where: { userId: req.userId!, broker },
+    const broker = normalizeBrokerId(req.params.broker);
+    await prisma.$transaction(async (tx) => {
+      await tx.brokerConnection.deleteMany({
+        where: { userId: req.userId!, broker },
+      });
+      // Release unverified typos made before any sync, while keeping verified Client IDs
+      // permanently bound to this account so separate emails cannot reuse them.
+      if (requiresBrokerClientId(broker)) {
+        await tx.brokerClientBinding.deleteMany({
+          where: { userId: req.userId!, broker, isVerified: false },
+        });
+      }
     });
     if (broker === 'dhan') {
       flowDataWorker.reloadProvider().catch(err => logger.warn('[Brokers] Flow provider reload error', { message: err?.message }));
@@ -427,9 +577,34 @@ router.post('/sync/:broker', authenticate, brokerRateLimiter, async (req: AuthRe
           ...(updatedTokens?.refreshToken ? { refreshToken: protectBrokerField(updatedTokens.refreshToken) } : {}),
         },
       });
+
+      const normalizedSyncedClientId = normalizeBrokerClientId(conn.clientId);
+      if (requiresBrokerClientId(broker) && normalizedSyncedClientId) {
+        const syncedUser = await prisma.user.findUnique({
+          where: { id: req.userId! },
+          select: { email: true },
+        });
+        const ownerEmailHash = hashOwnerEmail(syncedUser?.email || req.userId!);
+        await tx.brokerClientBinding.upsert({
+          where: { unique_user_broker_binding: { userId: req.userId!, broker } },
+          update: {
+            normalizedClientId: normalizedSyncedClientId,
+            ownerEmailHash,
+            isVerified: true,
+          },
+          create: {
+            broker,
+            normalizedClientId: normalizedSyncedClientId,
+            userId: req.userId!,
+            ownerEmailHash,
+            isVerified: true,
+          },
+        });
+      }
     }, { maxWait: 15000, timeout: 60000 });
 
     // ── Invalidate Caches & Update Coach Memory ────────────────────────────
+    invalidateUserTradingData(req.userId!, req.orgId);
     ContextService.invalidateUserCache(req.userId!).catch(() => {});
     CoachMemoryWriter.sync(req.userId!).catch(() => {});
 

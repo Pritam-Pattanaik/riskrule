@@ -10,6 +10,7 @@ import { dispatchWelcomeEmailOnSignup, sendTemporaryPasswordEmail } from '../ser
 import { emitCrmEvent } from '../services/crmWebhook';
 import { logger } from '../lib/logger';
 import { cache } from '../lib/redis';
+import { userAuthCache, orgScopeKey, invalidateUserAuthCache } from '../lib/runtimeCache';
 import { isValidEmailFormat, isDisposableEmail } from '../lib/disposableEmail';
 import { isValidPhoneNumber, normalizePhoneNumber } from '../lib/phoneValidation';
 import { generateReferralCode } from '../domain/affiliate';
@@ -79,6 +80,7 @@ async function verifyPasswordOrTemp(
         where: { userId: user.id, tokenHash: { startsWith: TEMP_PASSWORD_PREFIX } },
       }).catch(() => {});
       await cache.del(`pwd-temp-attempts:${user.id}`).catch(() => {});
+  invalidateUserAuthCache(user.id);
     }
     return { matched: true, usedTempPassword: false };
   }
@@ -163,6 +165,7 @@ async function activateTempPasswordSession(params: {
 
   if (updatedUser) {
     await cache.del(`pwd-temp-attempts:${params.userId}`).catch(() => {});
+    invalidateUserAuthCache(params.userId);
   }
   return updatedUser;
 }
@@ -669,6 +672,7 @@ async function handleAuthenticatedPasswordUpdate(
   });
 
   await cache.del(`pwd-temp-attempts:${user.id}`).catch(() => {});
+  invalidateUserAuthCache(user.id);
 
   const token = signAccessToken({
     id: updated.id,
@@ -797,6 +801,22 @@ router.post('/logout', (_req: Request, res: Response): void => {
 // GET /api/auth/me
 router.get('/me', authenticateAccountRecovery, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    const meCacheKey = `me:${orgScopeKey(req.orgId)}:${req.userId!}:${req.userRole ?? ''}:${req.userPlan ?? ''}:${req.orgStatus ?? ''}:${req.orgRole ?? ''}:${Boolean(req.mustChangePassword)}`;
+    const cachedMe = userAuthCache.get(meCacheKey) as {
+      tokenVersion: number;
+      payload: Record<string, unknown>;
+    } | undefined;
+    if (cachedMe) {
+      const token = signAccessToken({
+        id: req.userId!,
+        tokenVersion: cachedMe.tokenVersion,
+        orgId: req.orgId ?? null,
+      });
+      res.cookie('token', token, COOKIE_OPTIONS);
+      res.json(cachedMe.payload);
+      return;
+    }
+
     let user = await (prisma as any).user.findUnique({ where: { id: req.userId! } });
     if (!user) {
       res.status(404).json({ error: 'User not found' });
@@ -849,7 +869,7 @@ router.get('/me', authenticateAccountRecovery, async (req: AuthRequest, res: Res
       }
     }
 
-    res.json({
+    const payload = {
       user: {
         id: user.id,
         email: user.isSyntheticEmail ? null : user.email,
@@ -863,7 +883,13 @@ router.get('/me', authenticateAccountRecovery, async (req: AuthRequest, res: Res
         mustChangePassword: user.mustChangePassword,
       },
       ...(organizationPayload ? { organization: organizationPayload } : {}),
-    });
+    };
+
+    if (user.referralCode && !user.mustChangePassword) {
+      userAuthCache.set(meCacheKey, { tokenVersion: user.tokenVersion, payload });
+    }
+
+    res.json(payload);
   } catch (err: any) {
     console.error('Me error:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -919,6 +945,7 @@ router.patch('/profile', authenticate, async (req: AuthRequest, res: Response): 
         updatedAt: new Date(),
       },
     });
+    invalidateUserAuthCache(req.userId!);
     res.json({
       user: {
         id: updated.id,
@@ -1008,6 +1035,7 @@ router.post('/forgot-password', lockService.authRateLimit(), forgotPasswordLimit
     // ── Set Email Cooldown & Reset Failed-Attempt Counter ───────────────
     await cache.setex(cooldownKey, EMAIL_COOLDOWN_SECONDS, '1');
     await cache.del(`pwd-temp-attempts:${user.id}`).catch(() => {});
+  invalidateUserAuthCache(user.id);
 
     // ── Send Temporary Password Email ───────────────────────────────────
     const sent = await sendTemporaryPasswordEmail({
@@ -1118,6 +1146,7 @@ router.post('/reset-password', lockService.authRateLimit(), async (req: Request,
       res.status(400).json({ error: 'Invalid or expired reset token' });
       return;
     }
+    invalidateUserAuthCache(resetRecord.userId);
 
     logger.info(`[Auth] Password reset completed for user ${resetRecord.userId.substring(0, 8)}***`);
     res.json({ success: true, message: 'Password has been successfully reset.' });
@@ -1161,9 +1190,17 @@ router.get('/verify-reset-token', lockService.authRateLimit(), async (req: Reque
 // DELETE /api/auth/account
 router.delete('/account', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    await prisma.user.delete({
-      where: { id: req.userId! },
+    await prisma.$transaction(async (tx) => {
+      // Remove unverified Client ID typos before deleting, while verified bindings persist
+      // (userId becomes NULL via SetNull) so separate emails cannot reuse the same Client ID.
+      await tx.brokerClientBinding.deleteMany({
+        where: { userId: req.userId!, isVerified: false },
+      });
+      await tx.user.delete({
+        where: { id: req.userId! },
+      });
     });
+    invalidateUserAuthCache(req.userId!);
     res.clearCookie('token', CLEAR_COOKIE_OPTIONS);
     res.json({ success: true, message: 'Account deleted successfully' });
   } catch (err: any) {
