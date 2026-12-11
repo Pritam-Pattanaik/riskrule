@@ -27,10 +27,12 @@ export class GroqProvider implements AIProvider {
     signal?: AbortSignal,
     options?: AIRequestOptions,
   ): Promise<void> {
+    signal?.throwIfAborted();
     const groq = this.getClient();
     const modelsToTry = [this.primaryModel, this.fallbackModel];
     const maxTokens = options?.maxTokens ?? 900;
     const temperature = options?.temperature ?? 0.1;
+    let emittedContent = false;
 
     for (let mIndex = 0; mIndex < modelsToTry.length; mIndex++) {
       const model = modelsToTry[mIndex];
@@ -50,14 +52,17 @@ export class GroqProvider implements AIProvider {
         for await (const chunk of completion) {
           const content = chunk.choices[0]?.delta?.content || '';
           if (content) {
+            emittedContent = true;
             onChunk(content);
           }
         }
+        signal?.throwIfAborted();
         return;
       } catch (err: any) {
         if (
           (err?.status === 429 || err?.status === 404) &&
           mIndex < modelsToTry.length - 1 &&
+          !emittedContent &&
           !signal?.aborted
         ) {
           logger.warn(`[GroqProvider] Primary model ${model} failed (${err?.status}). Falling back to ${modelsToTry[mIndex + 1]}`);

@@ -292,6 +292,12 @@ router.post('/chat', authenticate, aiRateLimiter, sanitizeChatInput, async (req:
     return res.status(400).json({ error: 'Valid conversationId and message are required' });
   }
 
+  const abortController = new AbortController();
+  const { signal } = abortController;
+  res.once('close', () => {
+    if (!res.writableEnded) abortController.abort();
+  });
+
   try {
     const conversation = await prisma.aiConversation.findUnique({
       where: { id: convCheck.data, userId: req.userId },
@@ -301,6 +307,7 @@ router.post('/chat', authenticate, aiRateLimiter, sanitizeChatInput, async (req:
     if (!conversation) {
       return res.status(404).json({ error: 'Conversation not found' });
     }
+    if (signal.aborted) return;
 
     const explicitMode = req.body.mode || (req.parsedMode !== 'general' ? req.parsedMode : undefined);
 
@@ -319,7 +326,8 @@ router.post('/chat', authenticate, aiRateLimiter, sanitizeChatInput, async (req:
     }
 
     // 1. Parallel Multi-Dimensional Context Assembly
-    const masterContext = await ContextService.assembleMasterContext(req.userId, mode);
+    const masterContext = await ContextService.assembleMasterContext(req.userId, mode, req.orgId);
+    if (signal.aborted) return;
 
     // 2. Build System Prompt v4 (Adaptive Response Intelligence)
     const systemPrompt = ChatPromptRegistry.buildSystemPrompt(masterContext);
@@ -368,15 +376,6 @@ router.post('/chat', authenticate, aiRateLimiter, sanitizeChatInput, async (req:
     });
 
     const streamController = new StreamController(res);
-    const abortController = new AbortController();
-
-    let isAborted = false;
-    res.on('close', () => {
-      if (!res.writableEnded) {
-        isAborted = true;
-        abortController.abort();
-      }
-    });
 
     try {
       await provider.streamChat(
@@ -384,7 +383,7 @@ router.post('/chat', authenticate, aiRateLimiter, sanitizeChatInput, async (req:
         (chunk: string) => {
           streamController.handleChunk(chunk);
         },
-        abortController.signal,
+        signal,
         {
           tier,
           maxTokens: tier === 'deep' ? 1400 : 900,
@@ -393,14 +392,16 @@ router.post('/chat', authenticate, aiRateLimiter, sanitizeChatInput, async (req:
         },
       );
 
+      if (signal.aborted) return;
+
       // Flush buffered chunks before persisting so we can include the real DB messageId in `done`
       const flushed = streamController.flush();
-      let savedMessageId: string | undefined;
+      if (!flushed.fullText) throw new Error('The AI returned an empty reply');
 
       // 5. Persist assistant response to DB before closing SSE (safe on serverless/Vercel)
-      if (flushed.fullText && !isAborted) {
+      const savedMessageId = await prisma.$transaction(async (tx) => {
         if (isRegeneration && supersededAssistantIds.length > 0) {
-          await prisma.aiMessage.deleteMany({
+          await tx.aiMessage.deleteMany({
             where: {
               id: { in: supersededAssistantIds },
               conversationId: convCheck.data,
@@ -408,20 +409,21 @@ router.post('/chat', authenticate, aiRateLimiter, sanitizeChatInput, async (req:
           });
         }
 
-        const savedMessage = await prisma.aiMessage.create({
+        const savedMessage = await tx.aiMessage.create({
           data: {
             conversationId: convCheck.data,
             role: 'assistant',
             content: flushed.fullText
           }
         });
-        savedMessageId = savedMessage.id;
-
-        await prisma.aiConversation.update({
+        await tx.aiConversation.update({
           where: { id: convCheck.data },
           data: { updatedAt: new Date() }
         });
-      }
+        return savedMessage.id;
+      });
+
+      if (signal.aborted) return;
 
       // Finalize SSE Stream — include saved messageId and detected mode in metadata
       streamController.finish({
@@ -433,10 +435,10 @@ router.post('/chat', authenticate, aiRateLimiter, sanitizeChatInput, async (req:
 
       AIRouter.logDecision(decision, {
         latencyMs: flushed.latencyMs,
-        success: Boolean(flushed.fullText),
+        success: true,
       });
     } catch (streamError: any) {
-      if (streamError.name === 'AbortError' || isAborted) {
+      if (signal.aborted) {
         logger.info('[AI Chat] Client disconnected stream');
       } else {
         logger.error('[AI Chat] Streaming LLM execution error:', streamError);

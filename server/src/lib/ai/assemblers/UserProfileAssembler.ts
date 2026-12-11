@@ -2,6 +2,7 @@ import { prisma } from '../../../db';
 import { cache } from '../../redis';
 import { logger } from '../../logger';
 import { wrapUserData } from '../promptGuard';
+import { resolveEffectiveRulesForUser } from '../../../services/orgRuleService';
 
 export interface AssembledUserProfile {
   rulesSerialized: string;
@@ -12,11 +13,11 @@ export interface AssembledUserProfile {
 export class UserProfileAssembler {
   private static CACHE_TTL_SECONDS = 3600; // 1 hour
 
-  static async assemble(userId: string): Promise<AssembledUserProfile> {
+  static async assemble(userId: string, organizationId: string | null = null): Promise<AssembledUserProfile> {
     const cacheKey = `ai:user-profile:${userId}`;
 
     try {
-      const cached = await cache.get(cacheKey);
+      const cached = organizationId ? null : await cache.get(cacheKey);
       if (cached) {
         return JSON.parse(cached);
       }
@@ -25,7 +26,9 @@ export class UserProfileAssembler {
     }
 
     const [rules, strategies, goals] = await Promise.all([
-      prisma.tradingRule.findFirst({ where: { userId } }),
+      organizationId
+        ? resolveEffectiveRulesForUser(userId, organizationId).then(({ personal, effective }) => ({ ...personal, ...effective }))
+        : prisma.tradingRule.findFirst({ where: { userId } }),
       prisma.strategy.findMany({ where: { userId }, take: 10 }),
       prisma.goal.findMany({ where: { userId, active: true }, take: 5 }),
     ]);
@@ -81,7 +84,7 @@ export class UserProfileAssembler {
     };
 
     try {
-      await cache.setex(cacheKey, this.CACHE_TTL_SECONDS, JSON.stringify(result));
+      if (!organizationId) await cache.setex(cacheKey, this.CACHE_TTL_SECONDS, JSON.stringify(result));
     } catch (err: any) {
       logger.warn(`[UserProfileAssembler] Cache set failed: ${err.message}`);
     }
