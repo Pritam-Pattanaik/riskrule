@@ -1,47 +1,36 @@
 import Redis from 'ioredis';
+import { LRUCache } from 'lru-cache';
 import { logger } from './logger';
 
-const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379';
+const configuredRedisUrl = process.env.REDIS_URL?.trim() || '';
+const redisUrl = configuredRedisUrl || 'redis://127.0.0.1:6379';
 
-// ─── Bounded In-Memory Cache Fallback ─────────────────────────────────────────
-const MAX_MEMORY_CACHE_KEYS = 10_000;
-const memoryCache = new Map<string, { value: string; expiry: number | null }>();
+// ─── Bounded In-Memory LRU Cache (Primary zero-cost store & Redis fallback) ───
+const memoryCache = new LRUCache<string, string>({
+  max: 10_000,
+  ttl: 300_000,
+  allowStale: false,
+});
 
-function setMemoryCache(key: string, value: string, ttlSec?: number) {
-  const now = Date.now();
-  if (!memoryCache.has(key) && memoryCache.size >= MAX_MEMORY_CACHE_KEYS) {
-    for (const [k, v] of memoryCache) {
-      if (v.expiry && now > v.expiry) memoryCache.delete(k);
-      if (memoryCache.size < MAX_MEMORY_CACHE_KEYS) break;
-    }
-    if (memoryCache.size >= MAX_MEMORY_CACHE_KEYS) {
-      const oldestKey = memoryCache.keys().next().value;
-      if (oldestKey) memoryCache.delete(oldestKey);
+function deleteByPrefixFromMemory(prefix: string): number {
+  let deleted = 0;
+  for (const key of memoryCache.keys()) {
+    if (key.startsWith(prefix)) {
+      memoryCache.delete(key);
+      deleted += 1;
     }
   }
-  const expiry = ttlSec ? now + ttlSec * 1000 : null;
-  memoryCache.set(key, { value, expiry });
-}
-
-function getMemoryCache(key: string): string | null {
-  const item = memoryCache.get(key);
-  if (!item) return null;
-  if (item.expiry && Date.now() > item.expiry) {
-    memoryCache.delete(key);
-    return null;
-  }
-  return item.value;
+  return deleted;
 }
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const redis = new Redis(redisUrl, {
-  retryStrategy: (times) => {
-    const delay = Math.min(times * 50, 2000);
-    return delay;
-  },
-  maxRetriesPerRequest: 1,
-  enableOfflineQueue: false, // Don't queue commands when disconnected
-  lazyConnect: true,         // Don't connect until first command
+  retryStrategy: configuredRedisUrl
+    ? (times) => Math.min(times * 50, 2000)
+    : () => null, // Never spin-retry localhost:6379 when zero paid Redis is configured
+  maxRetriesPerRequest: configuredRedisUrl ? 1 : 0,
+  enableOfflineQueue: false,
+  lazyConnect: true,
 });
 
 let redisErrorLogged = false;
@@ -49,8 +38,8 @@ let isRedisAvailable = false;
 
 redis.on('error', (err) => {
   isRedisAvailable = false;
-  if (!redisErrorLogged) {
-    logger.warn(`[Redis] Unavailable (${err.message}) — running without cache. Falling back to in-memory caching.`);
+  if (configuredRedisUrl && !redisErrorLogged) {
+    logger.warn(`[Redis] Unavailable (${err.message}) — falling back to in-memory LRU caching.`);
     redisErrorLogged = true;
   }
 });
@@ -59,7 +48,7 @@ redis.on('connect', () => {
   isRedisAvailable = true;
   if (redisErrorLogged) {
     logger.info('[Redis] Connected successfully');
-    redisErrorLogged = false; // reset on reconnect
+    redisErrorLogged = false;
   }
 });
 
@@ -70,15 +59,12 @@ export const cache = {
       try {
         return await redis.get(key);
       } catch {
-        return getMemoryCache(key);
+        return memoryCache.get(key) ?? null;
       }
     }
-    return getMemoryCache(key);
+    return memoryCache.get(key) ?? null;
   },
 
-  // set() now enforces a default TTL of 300 seconds.
-  // Previously this had NO TTL, meaning cached data lived forever in Redis.
-  // All user-specific context (AI context, analytics) must expire to prevent stale data.
   async set(key: string, value: string, defaultTtlSec = 300): Promise<void> {
     if (isRedisAvailable) {
       try {
@@ -86,7 +72,7 @@ export const cache = {
         return;
       } catch { /* ignore */ }
     }
-    setMemoryCache(key, value, defaultTtlSec);
+    memoryCache.set(key, value, { ttl: defaultTtlSec * 1000 });
   },
 
   async setex(key: string, seconds: number, value: string): Promise<void> {
@@ -96,16 +82,30 @@ export const cache = {
         return;
       } catch { /* ignore */ }
     }
-    setMemoryCache(key, value, seconds);
+    memoryCache.set(key, value, { ttl: seconds * 1000 });
   },
-  
+
   async del(key: string): Promise<void> {
     if (isRedisAvailable) {
       try {
         await redis.del(key);
-        return;
       } catch { /* ignore */ }
     }
     memoryCache.delete(key);
-  }
+  },
+
+  async delByPrefix(prefix: string): Promise<void> {
+    deleteByPrefixFromMemory(prefix);
+    if (!isRedisAvailable) return;
+    try {
+      let cursor = '0';
+      do {
+        const [nextCursor, keys] = await redis.scan(cursor, 'MATCH', `${prefix}*`, 'COUNT', '100');
+        cursor = nextCursor;
+        if (keys.length > 0) {
+          await redis.del(...keys);
+        }
+      } while (cursor !== '0');
+    } catch { /* ignore */ }
+  },
 };

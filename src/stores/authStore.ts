@@ -62,6 +62,8 @@ function clearClientAuthArtifacts(): void {
   } catch { /* ignore storage errors */ }
 }
 
+let activeInitializePromise: Promise<void> | null = null;
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   profile: null,
@@ -70,26 +72,35 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   loading: true,
 
   initialize: async () => {
-    try {
-      const data = await api.get<{ user: Profile; organization?: OrgContext | null }>('/auth/me');
-      const current = get();
-      if (current.user?.id !== data.user.id || current.user?.role !== data.user.role ||
-          current.organization?.id !== data.organization?.id || current.organization?.role !== data.organization?.role ||
-          current.organization?.status !== data.organization?.status) {
-        queryClient.clear();
-      }
-      try { localStorage.removeItem('token'); } catch { /* ignore */ }
-      set({
-        user: data.user,
-        profile: data.user,
-        organization: data.organization ?? null,
-        loading: false,
-      });
-    } catch {
-      queryClient.clear();
-      try { localStorage.removeItem('token'); } catch { /* ignore */ }
-      set({ user: null, profile: null, organization: null, loading: false });
+    if (activeInitializePromise) {
+      return activeInitializePromise;
     }
+    const run = (async () => {
+      try {
+        const data = await api.get<{ user: Profile; organization?: OrgContext | null }>('/auth/me');
+        const current = get();
+        if (current.user?.id !== data.user.id || current.user?.role !== data.user.role ||
+            current.organization?.id !== data.organization?.id || current.organization?.role !== data.organization?.role ||
+            current.organization?.status !== data.organization?.status) {
+          queryClient.clear();
+        }
+        try { localStorage.removeItem('token'); } catch { /* ignore */ }
+        set({
+          user: data.user,
+          profile: data.user,
+          organization: data.organization ?? null,
+          loading: false,
+        });
+      } catch {
+        queryClient.clear();
+        try { localStorage.removeItem('token'); } catch { /* ignore */ }
+        set({ user: null, profile: null, organization: null, loading: false });
+      } finally {
+        activeInitializePromise = null;
+      }
+    })();
+    activeInitializePromise = run;
+    return run;
   },
 
   signIn: async (email, password) => {
@@ -216,3 +227,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 }));
+
+// Start session validation immediately on browser boot in parallel with React/route chunk loading.
+if (typeof window !== 'undefined') {
+  void useAuthStore.getState().initialize();
+}

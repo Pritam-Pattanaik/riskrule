@@ -232,8 +232,10 @@ test('POST /api/brokers normalizes broker id and fails closed with 503 if encryp
   t.after(() => { config.brokerEncryptionKey = originalKey; });
 
   stubPrisma(t, prisma.user, 'findUnique', async () => ({
-    id: userId, tokenVersion: 1, role: 'USER', plan: 'FREE', mustChangePassword: false, orgMemberships: [],
+    id: userId, email: 'user1@riskrule.in', tokenVersion: 1, role: 'USER', plan: 'FREE', mustChangePassword: false, orgMemberships: [],
   }));
+  stubPrisma(t, prisma.brokerClientBinding, 'findUnique', async () => null);
+  stubPrisma(t, prisma.brokerClientBinding, 'create', async () => ({ id: 'bind-1' }));
   stubPrisma(t, prisma.brokerConnection, 'findFirst', async () => null);
   stubPrisma(t, prisma.brokerConnection, 'create', async (args: any) => ({
     id: 'b-new',
@@ -244,6 +246,12 @@ test('POST /api/brokers normalizes broker id and fails closed with 503 if encryp
     lastSyncedAt: null,
     createdAt: new Date().toISOString(),
   }));
+  stubPrisma(t, prisma, '$transaction', async (run: any) =>
+    run({
+      brokerClientBinding: prisma.brokerClientBinding,
+      brokerConnection: prisma.brokerConnection,
+    }),
+  );
 
   const csrf = await fetch(`${baseUrl}/auth/csrf`);
   const { csrfToken } = await csrf.json();
@@ -258,10 +266,12 @@ test('POST /api/brokers normalizes broker id and fails closed with 503 if encryp
   const okRes = await fetch(`${baseUrl}/brokers`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ broker: ' DHAN ', apiKey: 'test-token', clientId: 'CL-1' }),
+    body: JSON.stringify({ broker: ' DHAN ', apiKey: 'test-token', clientId: ' cl-1 ' }),
   });
   assert.equal(okRes.status, 201);
-  assert.equal((await okRes.json()).broker, 'dhan');
+  const okBody = await okRes.json();
+  assert.equal(okBody.broker, 'dhan');
+  assert.equal(okBody.clientId, 'CL-1');
 
   config.brokerEncryptionKey = '';
   const noKeyRes = await fetch(`${baseUrl}/brokers`, {
@@ -270,6 +280,82 @@ test('POST /api/brokers normalizes broker id and fails closed with 503 if encryp
     body: JSON.stringify({ broker: 'dhan', apiKey: 'test-token', clientId: 'CL-1' }),
   });
   assert.equal(noKeyRes.status, 503);
+});
+
+test('POST /api/brokers enforces one Client ID per email across accounts and locks verified users', async (t) => {
+  const { hashOwnerEmail } = await import('../../src/lib/brokers/clientBinding');
+  const otherUserId = '00000000-0000-4000-8000-000000000099';
+  const emailAHash = hashOwnerEmail('user1@riskrule.in');
+
+  const verifiedBinding = {
+    id: 'bind-locked',
+    broker: 'dhan',
+    normalizedClientId: '1111734625',
+    userId,
+    ownerEmailHash: emailAHash,
+    isVerified: true,
+  };
+
+  stubPrisma(t, prisma.user, 'findUnique', async (args: any) => {
+    const id = args?.where?.id;
+    return {
+      id,
+      email: id === otherUserId ? 'user2@riskrule.in' : 'user1@riskrule.in',
+      tokenVersion: 1,
+      role: 'USER',
+      plan: 'FREE',
+      mustChangePassword: false,
+      orgMemberships: [],
+    };
+  });
+  stubPrisma(t, prisma.brokerClientBinding, 'findUnique', async (args: any) => {
+    if (args?.where?.unique_broker_client_id?.normalizedClientId === '1111734625') {
+      return verifiedBinding;
+    }
+    if (args?.where?.unique_user_broker_binding?.userId === userId) {
+      return verifiedBinding;
+    }
+    return null;
+  });
+  stubPrisma(t, prisma.brokerConnection, 'findFirst', async () => null);
+  stubPrisma(t, prisma, '$transaction', async (run: any) =>
+    run({
+      brokerClientBinding: prisma.brokerClientBinding,
+      brokerConnection: prisma.brokerConnection,
+    }),
+  );
+
+  const csrf = await fetch(`${baseUrl}/auth/csrf`);
+  const { csrfToken } = await csrf.json();
+  const cookie = csrf.headers.getSetCookie().map((h) => h.split(';')[0]).join('; ');
+
+  // Second user / email attempting to use Email A's Client ID -> 409 Conflict
+  const otherUserRes = await fetch(`${baseUrl}/brokers`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${signAccessToken({ id: otherUserId, tokenVersion: 1 })}`,
+      'content-type': 'application/json',
+      'csrf-token': csrfToken,
+      cookie,
+    },
+    body: JSON.stringify({ broker: 'dhan', apiKey: 'other-token', clientId: '1111 734625' }),
+  });
+  assert.equal(otherUserRes.status, 409);
+  assert.equal((await otherUserRes.json()).code, 'CLIENT_ID_ALREADY_BOUND');
+
+  // Same user attempting to switch to a different Client ID once verified -> 409 Conflict
+  const switchIdRes = await fetch(`${baseUrl}/brokers`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${signAccessToken({ id: userId, tokenVersion: 1 })}`,
+      'content-type': 'application/json',
+      'csrf-token': csrfToken,
+      cookie,
+    },
+    body: JSON.stringify({ broker: 'dhan', apiKey: 'user1-token', clientId: '9999888877' }),
+  });
+  assert.equal(switchIdRes.status, 409);
+  assert.equal((await switchIdRes.json()).code, 'USER_CLIENT_ID_LOCKED');
 });
 
 test('POST /api/brokers/sync/:broker survives notification errors and releases lock cleanly', async (t) => {
@@ -292,6 +378,7 @@ test('POST /api/brokers/sync/:broker survives notification errors and releases l
       $executeRaw: async () => 1,
       trade: { updateMany: async () => ({ count: 0 }) },
       brokerConnection: prisma.brokerConnection,
+      brokerClientBinding: { upsert: async () => ({ id: 'bind-1', isVerified: true }) },
     }),
   );
   t.mock.method(ContextService, 'invalidateUserCache', async () => {});

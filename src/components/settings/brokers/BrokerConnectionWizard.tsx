@@ -55,7 +55,7 @@ function BrokerSetup({ onClose }: Pick<Props, 'onClose'>) {
       const { error: connectionError } = await addConnection({
         broker: providerId,
         apiKey: credentials.apiKey || credentials.accessToken,
-        clientId: credentials.clientId || accountAlias,
+        clientId: credentials.clientId || undefined,
         apiSecret: credentials.apiSecret,
         accountAlias,
         mpin: credentials.mpin,

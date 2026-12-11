@@ -3,6 +3,7 @@ import { logger } from '../lib/logger';
 import { creditAffiliateReward } from './affiliateRewards';
 import { computeOrgEntitlements, isValidOrgPlanType, ORG_PLAN_CONFIG } from '../lib/orgBilling';
 import { emitCrmEvent } from './crmWebhook';
+import { invalidateUserAuthCache, invalidateOrgDataCache } from '../lib/runtimeCache';
 
 /**
  * Billing service: the ONLY place allowed to mutate a user's subscription plan.
@@ -93,6 +94,7 @@ export async function settleCapturedPayment(params: SettleParams): Promise<Settl
   }
 
   // Post-commit side effects. Pass the actual captured amount (in paise) so commission is 20% of what was paid.
+  invalidateUserAuthCache(settled.userId);
   await creditAffiliateReward(settled.userId, settled.planType, settled.amount);
 
   try {
@@ -166,6 +168,7 @@ export async function expireLapsedSubscriptions(userId: string): Promise<boolean
   });
 
   if (expiredCount > 0) {
+    invalidateUserAuthCache(userId);
     logger.info(`[Billing] Expired ${expiredCount} lapsed subscription(s) for user=${userId}`);
     return true;
   }
@@ -318,6 +321,7 @@ export async function settleOrgCapturedPayment(params: SettleOrgParams): Promise
     logger.warn(`[Billing] Captured organization payment ${params.orgPaymentId} needs review`);
   }
   if (settled.activated && settled.organizationId) {
+    invalidateOrgDataCache(settled.organizationId);
     void emitCrmEvent(
       {
         event: 'org.payment_captured',
@@ -340,5 +344,8 @@ export async function expireLapsedOrgSubscriptions(organizationId: string): Prom
     where: { organizationId, status: 'active', currentPeriodEnd: { lte: now } },
     data: { status: 'expired', updatedAt: now },
   });
+  if (expired.count > 0) {
+    invalidateOrgDataCache(organizationId);
+  }
   return expired.count > 0;
 }

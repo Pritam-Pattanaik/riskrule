@@ -2,28 +2,37 @@ import { Router, Response } from 'express';
 import { prisma } from '../db';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { resolveEffectiveRulesForUser } from '../services/orgRuleService';
+import { invalidateTradingRulesCache, orgScopeKey, tradingRulesCache } from '../lib/runtimeCache';
 
 const router = Router();
 
 // GET /api/trading-rules
 router.get('/', authenticate, async (req: AuthRequest, res: Response): Promise<any> => {
   try {
+    const cacheKey = `${orgScopeKey(req.orgId)}:${req.userId!}`;
+    if (tradingRulesCache.has(cacheKey)) {
+      return res.json(tradingRulesCache.get(cacheKey));
+    }
+
     if (req.orgId) {
       const resolved = await resolveEffectiveRulesForUser(req.userId!, req.orgId);
-      if (!resolved.personal && !resolved.batchTemplate) {
-        return res.json(null);
-      }
-      return res.json({
-        ...(resolved.personal || {}),
-        ...resolved.effective,
-        batchTemplate: resolved.batchTemplate,
-      });
+      const payload = (!resolved.personal && !resolved.batchTemplate)
+        ? null
+        : {
+            ...(resolved.personal || {}),
+            ...resolved.effective,
+            batchTemplate: resolved.batchTemplate,
+          };
+      tradingRulesCache.set(cacheKey, payload);
+      return res.json(payload);
     }
 
     const rules = await prisma.tradingRule.findUnique({
       where: { userId: req.userId! },
     });
-    res.json(rules || null);
+    const payload = rules || null;
+    tradingRulesCache.set(cacheKey, payload);
+    res.json(payload);
   } catch (err: any) {
     console.error('Trading rules error:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -87,6 +96,7 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response): Promise<
       create: { userId: req.userId!, ...payload },
     });
 
+    invalidateTradingRulesCache(req.userId!, req.orgId);
     res.json(result);
   } catch (err: any) {
     console.error('Trading rules error:', err);

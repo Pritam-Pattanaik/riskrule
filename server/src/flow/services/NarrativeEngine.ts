@@ -22,9 +22,21 @@ import { FlowIntelligence } from './SignalEngine';
 import { getAIProviderForTask, isAnyAIProviderConfigured } from '../../lib/ai/providerFactory';
 import { AIRouter } from '../../lib/ai/AIRouter';
 
-// Circuit breaker to prevent repeated rate-limit flood
+// Circuit breaker & deduplication to prevent repeated rate-limit storms
 let circuitBreakerUntil = 0;
 let lastRateLimitWarning = 0;
+let lastSchemaErrorWarning = 0;
+let warnedMissingProvider = false;
+const RATE_LIMIT_COOLDOWN_MS = 5 * 60_000;
+const inFlightNarratives = new Map<string, Promise<FlowNarrativeData | null>>();
+
+function warnRateLimited(): void {
+  const now = Date.now();
+  if (now - lastRateLimitWarning >= RATE_LIMIT_COOLDOWN_MS) {
+    lastRateLimitWarning = now;
+    logger.warn('[NarrativeEngine] AI rate-limited (429) — serving deterministic fallback for 5m');
+  }
+}
 
 // ── Narrative output schema ───────────────────────────────────────────────────
 
@@ -91,17 +103,15 @@ export class NarrativeEngine {
 
     // ── AI provider check ───────────────────────────────────────────────────
     if (!isAnyAIProviderConfigured()) {
-      logger.warn('[NarrativeEngine] No AI provider key configured — returning structured signal summary');
+      if (!warnedMissingProvider) {
+        warnedMissingProvider = true;
+        logger.warn('[NarrativeEngine] No AI provider key configured — returning structured signal summary');
+      }
       return this.buildFallbackNarrative(intelligence);
     }
 
     // ── Circuit Breaker check for rate limits (429) ─────────────────────────
     if (Date.now() < circuitBreakerUntil) {
-      if (Date.now() - lastRateLimitWarning > 60_000) {
-        const remainingSec = Math.max(1, Math.round((circuitBreakerUntil - Date.now()) / 1000));
-        logger.warn(`[NarrativeEngine] AI rate-limit circuit breaker active (${remainingSec}s remaining) — serving deterministic fallback narrative`);
-        lastRateLimitWarning = Date.now();
-      }
       return this.buildFallbackNarrative(intelligence);
     }
 
@@ -110,6 +120,23 @@ export class NarrativeEngine {
       intelligence.overallBias,
       intelligence.agreementScore
     );
+
+    const pending = inFlightNarratives.get(cacheKey);
+    if (pending) {
+      return pending;
+    }
+
+    const task = this.fetchOrGenerateNarrative(cacheKey, intelligence).finally(() => {
+      inFlightNarratives.delete(cacheKey);
+    });
+    inFlightNarratives.set(cacheKey, task);
+    return task;
+  }
+
+  private static async fetchOrGenerateNarrative(
+    cacheKey: string,
+    intelligence: FlowIntelligence,
+  ): Promise<FlowNarrativeData | null> {
 
     // ── Redis cache check ───────────────────────────────────────────────────
     try {
@@ -197,13 +224,19 @@ export class NarrativeEngine {
       return result;
 
     } catch (error: any) {
-      const is429 = error?.status === 429 || error?.message?.includes('429') || error?.message?.includes('Rate limit');
+      const rawMessage = String(error?.message || 'Unknown error');
+      const is429 = error?.status === 429 || rawMessage.includes('429') || rawMessage.includes('Rate limit');
       if (is429) {
-        // Cooldown for 2 minutes so we don't spam the API every 10 seconds
-        circuitBreakerUntil = Date.now() + 2 * 60 * 1000;
-        logger.warn(`[NarrativeEngine] AI 429 rate limit exceeded. Circuit breaker active for 2m. Serving deterministic signal narrative.`);
+        circuitBreakerUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+        warnRateLimited();
       } else {
-        logger.error(`[NarrativeEngine] LLM call failed: ${error.message}`);
+        circuitBreakerUntil = Date.now() + 60_000;
+        const now = Date.now();
+        if (now - lastSchemaErrorWarning >= 60_000) {
+          lastSchemaErrorWarning = now;
+          const shortErr = rawMessage.split(/\r?\n/)[0].slice(0, 140);
+          logger.warn(`[NarrativeEngine] AI generation failed (${shortErr}) — using fallback for 60s`);
+        }
       }
       // Always return something — fall back to structured narrative
       return this.buildFallbackNarrative(intelligence);

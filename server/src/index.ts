@@ -2,11 +2,11 @@ import path from 'path';
 import dotenv from 'dotenv';
 
 // Load environment variables gracefully from available locations
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
-dotenv.config({ path: path.resolve(process.cwd(), '.env') });
-dotenv.config({ path: path.resolve(process.cwd(), 'server/.env') });
-dotenv.config();
+dotenv.config({ path: path.resolve(__dirname, '../.env'), quiet: true });
+dotenv.config({ path: path.resolve(__dirname, '../../.env'), quiet: true });
+dotenv.config({ path: path.resolve(process.cwd(), '.env'), quiet: true });
+dotenv.config({ path: path.resolve(process.cwd(), 'server/.env'), quiet: true });
+dotenv.config({ quiet: true });
 
 import * as Sentry from '@sentry/node';
 import express from 'express';

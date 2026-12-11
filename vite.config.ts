@@ -1,9 +1,24 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { VitePWA } from 'vite-plugin-pwa'
 
 // https://vite.dev/config/
 export default defineConfig(({ isSsrBuild, mode }) => ({
-  plugins: [react()],
+  plugins: [
+    react(),
+    VitePWA({
+      disable: Boolean(isSsrBuild),
+      registerType: 'autoUpdate',
+      injectRegister: 'script-defer',
+      manifest: false, // keep existing /public/manifest.webmanifest referenced in index.html
+      workbox: {
+        // Temporary pass during Vite build; scripts/prerender.mjs regenerates dist/sw.js
+        // after writing dist/spa.html and SSR pages so precache revisions match final HTML.
+        globPatterns: ['assets/**/*.{js,css}'],
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+      },
+    }),
+  ],
   esbuild: mode === 'production' && !isSsrBuild ? {
     drop: ['console', 'debugger'],
     legalComments: 'none',
@@ -51,7 +66,9 @@ export default defineConfig(({ isSsrBuild, mode }) => ({
           'recharts-vendor': ['recharts'],
           'lightweight-vendor': ['lightweight-charts'],
           'query-vendor': ['@tanstack/react-query', 'zustand'],
-          'ui-vendor': ['lucide-react', 'sonner', 'clsx', 'tailwind-merge'],
+          'radix-vendor': ['@radix-ui/react-dialog', '@radix-ui/react-dropdown-menu', '@radix-ui/react-tooltip'],
+          'icons-vendor': ['lucide-react'],
+          'ui-vendor': ['sonner', 'clsx', 'tailwind-merge'],
         },
       },
     },
