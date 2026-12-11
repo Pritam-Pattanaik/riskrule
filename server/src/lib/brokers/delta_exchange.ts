@@ -178,23 +178,24 @@ export async function syncDeltaExchangeTrades(
       const responseData = await fetchWithAuth('/v2/fills', currentParams);
       const fills = Array.isArray(responseData)
         ? responseData
-        : (responseData.result || responseData.data || []);
+        : (responseData?.result ?? responseData?.data);
 
-      if (!Array.isArray(fills) || fills.length === 0) {
+      if (!Array.isArray(fills)) throw new Error('Delta Exchange returned an invalid fill page.');
+      if (fills.length === 0) {
         hasMore = false;
       } else {
         rawFillsList = rawFillsList.concat(fills);
-        if (responseData.meta?.after) {
-          afterCursor = responseData.meta.after;
-        } else if (fills.length >= 100) {
-          const lastFill = fills[fills.length - 1];
-          afterCursor = lastFill.id?.toString();
-        } else {
-          hasMore = false;
+        const next = responseData.meta?.after ?? (fills.length >= 100 ? fills[fills.length - 1].id : null);
+        if (next == null && fills.length >= 100) {
+          throw new Error('Delta Exchange did not supply a continuation for a full fill page.');
         }
+        if (next != null && String(next) === afterCursor) throw new Error('Delta Exchange fill pagination did not advance.');
+        afterCursor = next == null ? null : String(next);
+        hasMore = afterCursor !== null;
       }
       await delay(200);
     }
+    if (hasMore) throw new Error('Delta Exchange fill history exceeded the sync page limit.');
 
     console.log(`[Delta Sync] Total raw fills fetched: ${rawFillsList.length}`);
 

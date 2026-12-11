@@ -16,6 +16,8 @@ model User {
   avatarUrl String?   @map("avatar_url")
   timezone  String?   @default("Asia/Kolkata")
   role      String    @default("USER")
+  isSyntheticEmail   Boolean @default(false) @map("is_synthetic_email")
+  mustChangePassword Boolean @default(false) @map("must_change_password")
   createdAt DateTime? @default(now()) @map("created_at")
   updatedAt         DateTime? @default(now()) @map("updated_at")
   tokenVersion      Int       @default(0) @map("token_version")
@@ -40,6 +42,7 @@ model User {
   aiConversations    AiConversation[]
   coachMemories      CoachMemory[]
   brokerConnections  BrokerConnection[]
+  brokerClientBindings BrokerClientBinding[]
   tradingRules       TradingRule?
   auditLogs          AuditLog[]
   notes              Note[]
@@ -54,6 +57,11 @@ model User {
   passwordResetTokens PasswordResetToken[]
   subscriptions      Subscription[]
   payments           Payment[]
+  ownedOrganizations Organization[]       @relation("OrgOwner")
+  orgMemberships     OrganizationMember[]
+  mentorReviewsGiven MentorReview[]       @relation("MentorTeacher")
+  mentorReviewsReceived MentorReview[]    @relation("MentorStudent")
+  uploadedOrgAssets  OrgAsset[]
   @@map("users")
 }
 
@@ -94,6 +102,24 @@ model BrokerConnection {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("broker_connections")
+}
+
+model BrokerClientBinding {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  broker             String
+  normalizedClientId String   @map("normalized_client_id")
+  userId             String?  @map("user_id") @db.Uuid
+  ownerEmailHash     String   @map("owner_email_hash")
+  isVerified         Boolean  @default(false) @map("is_verified")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @default(now()) @updatedAt @map("updated_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@unique([broker, normalizedClientId], name: "unique_broker_client_id")
+  @@unique([userId, broker], name: "unique_user_broker_binding")
+  @@index([ownerEmailHash, broker])
+  @@map("broker_client_bindings")
 }
 
 model Strategy {
@@ -159,10 +185,13 @@ model Trade {
   createdAt        DateTime? @default(now()) @map("created_at")
   updatedAt        DateTime? @default(now()) @map("updated_at")
 
-  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  strategy    Strategy?       @relation(fields: [strategyId], references: [id], onDelete: SetNull)
-  aiInsights  AiInsight[]
-  screenshots Screenshot[]
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organizationId String?       @map("organization_id") @db.Uuid
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  strategy       Strategy?     @relation(fields: [strategyId], references: [id], onDelete: SetNull)
+  aiInsights     AiInsight[]
+  screenshots    Screenshot[]
+  mentorReviews  MentorReview[]
 
   @@unique([userId, broker, brokerOrderKey], name: "unique_broker_order") // Partial unique: enforced only when brokerOrderKey IS NOT NULL
   @@index([userId, date])
@@ -173,6 +202,8 @@ model Trade {
   @@index([userId, date, broker]) // Composite for incremental sync queries
   @@index([userId, status, date]) // Composite for analytics queries
   @@index([userId, disciplineScore]) // Composite for discipline analytics
+  @@index([organizationId, date])
+  @@index([organizationId, userId, date])
   @@map("trades")
 }
 
@@ -373,6 +404,9 @@ model Screenshot {
   id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tradeId   String   @map("trade_id") @db.Uuid
   url       String
+  r2Key     String?  @map("r2_key")
+  mimeType  String?  @map("mime_type")
+  sizeBytes Int?     @map("size_bytes")
   label     String
   order     Int      @default(0)
   createdAt DateTime @default(now()) @map("created_at")
@@ -543,5 +577,224 @@ model Payment {
 
   @@index([userId])
   @@map("payments")
+}
+
+// ─── Multi-Tenant Organization & Training Institute Models ────────────────────
+
+model Organization {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name               String
+  orgCode            String    @unique @map("org_code")
+  ownerId            String    @map("owner_id") @db.Uuid
+  status             String    @default("TRIAL") // TRIAL | ACTIVE | SUSPENDED
+  planType           String    @default("ORG_TRIAL") @map("plan_type")
+  seatLimit          Int       @default(5) @map("seat_limit")
+  staffLimit         Int       @default(2) @map("staff_limit")
+  storageLimitBytes  BigInt    @default(1073741824) @map("storage_limit_bytes") // 1 GB default trial
+  storageUsedBytes   BigInt    @default(0) @map("storage_used_bytes")
+  aiCreditsLimit     Int       @default(500) @map("ai_credits_limit")
+  aiCreditsUsed      Int       @default(0) @map("ai_credits_used")
+  staffHidePnl       Boolean   @default(true) @map("staff_hide_pnl")
+  leaderboardEnabled Boolean   @default(false) @map("leaderboard_enabled")
+  logoR2Key          String?   @map("logo_r2_key")
+  razorpayCustomerId String?   @map("razorpay_customer_id")
+  trialEndsAt        DateTime? @map("trial_ends_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @default(now()) @map("updated_at")
+
+  owner         User                 @relation("OrgOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  members       OrganizationMember[]
+  batches       Batch[]
+  trades        Trade[]
+  mentorReviews MentorReview[]
+  assets        OrgAsset[]
+  subscriptions OrgSubscription[]
+  payments      OrgPayment[]
+
+  @@index([ownerId])
+  @@index([status])
+  @@map("organizations")
+}
+
+model OrganizationMember {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  role           String   @default("STUDENT") // ORG_OWNER | ORG_ADMIN | TEACHER | STAFF | STUDENT
+  orgLoginId     String   @map("org_login_id")
+  status         String   @default("ACTIVE") // ACTIVE | SUSPENDED | ALUMNI
+  joinedAt       DateTime @default(now()) @map("joined_at")
+  updatedAt      DateTime @default(now()) @map("updated_at")
+
+  organization     Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user             User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  teacherBatches   BatchTeacher[]
+  studentBatches   BatchStudent[]
+
+  @@unique([organizationId, orgLoginId], name: "unique_org_login_id")
+  @@unique([organizationId, userId], name: "unique_org_user")
+  @@index([organizationId, role, status])
+  @@index([userId])
+  @@map("organization_members")
+}
+
+model Batch {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  name           String
+  description    String?
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @default(now()) @map("updated_at")
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  teachers     BatchTeacher[]
+  students     BatchStudent[]
+  ruleTemplate BatchRuleTemplate?
+  assets       OrgAsset[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId, isActive])
+  @@map("batches")
+}
+
+model BatchTeacher {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  batchId   String   @map("batch_id") @db.Uuid
+  memberId  String   @map("member_id") @db.Uuid
+  assignedAt DateTime @default(now()) @map("assigned_at")
+
+  batch  Batch              @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  member OrganizationMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([batchId, memberId])
+  @@index([memberId])
+  @@map("batch_teachers")
+}
+
+model BatchStudent {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  batchId    String   @map("batch_id") @db.Uuid
+  memberId   String   @map("member_id") @db.Uuid
+  enrolledAt DateTime @default(now()) @map("enrolled_at")
+
+  batch  Batch              @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  member OrganizationMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([batchId, memberId])
+  @@index([memberId])
+  @@map("batch_students")
+}
+
+model BatchRuleTemplate {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  batchId            String   @unique @map("batch_id") @db.Uuid
+  windowStart        String?  @map("window_start")
+  windowEnd          String?  @map("window_end")
+  maxTradesPerDay    Int?     @map("max_trades_per_day")
+  maxDailyLoss       Decimal? @map("max_daily_loss")
+  maxLossPerTrade    Decimal? @map("max_loss_per_trade")
+  allowedInstruments String[] @default([]) @map("allowed_instruments")
+  allowedMarkets     String[] @default([]) @map("allowed_markets")
+  customRules        String[] @default([]) @map("custom_rules")
+  floorLocked        Boolean  @default(true) @map("floor_locked")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @default(now()) @map("updated_at")
+
+  batch Batch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@map("batch_rule_templates")
+}
+
+model MentorReview {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  tradeId           String   @map("trade_id") @db.Uuid
+  studentId         String   @map("student_id") @db.Uuid
+  teacherId         String   @map("teacher_id") @db.Uuid
+  grade             String?  // A | B | C | D | F
+  feedback          String
+  confirmedMistakes String[] @default([]) @map("confirmed_mistakes")
+  attachmentR2Key   String?  @map("attachment_r2_key")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @default(now()) @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  trade        Trade        @relation(fields: [tradeId], references: [id], onDelete: Cascade)
+  student      User         @relation("MentorStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  teacher      User         @relation("MentorTeacher", fields: [teacherId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, studentId])
+  @@index([tradeId])
+  @@map("mentor_reviews")
+}
+
+model OrgAsset {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  batchId        String?  @map("batch_id") @db.Uuid
+  uploadedById   String   @map("uploaded_by_id") @db.Uuid
+  category       String   // PLAYBOOK | REPORT | SCREENSHOT | BRANDING | ARCHIVE
+  title          String
+  r2Key          String   @unique @map("r2_key")
+  mimeType       String   @map("mime_type")
+  sizeBytes      Int      @map("size_bytes")
+  status         String   @default("PENDING") // PENDING | ACTIVE
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  batch        Batch?       @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  uploadedBy   User         @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, category, status])
+  @@index([batchId])
+  @@map("org_assets")
+}
+
+model OrgSubscription {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId         String    @map("organization_id") @db.Uuid
+  razorpaySubscriptionId String    @unique @map("razorpay_subscription_id")
+  razorpayPlanId         String    @map("razorpay_plan_id")
+  planType               String    @map("plan_type")
+  billingCycle           String    @map("billing_cycle")
+  seatCount              Int       @map("seat_count")
+  status                 String    @default("created")
+  currentPeriodStart     DateTime? @map("current_period_start")
+  currentPeriodEnd       DateTime? @map("current_period_end")
+  cancelledAt            DateTime? @map("cancelled_at")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @default(now()) @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([status])
+  @@map("org_subscriptions")
+}
+
+model OrgPayment {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  paidByUserId      String   @map("paid_by_user_id") @db.Uuid
+  razorpayPaymentId String?  @unique @map("razorpay_payment_id")
+  razorpayOrderId   String?  @map("razorpay_order_id")
+  razorpaySignature String?  @map("razorpay_signature")
+  amount            Int
+  currency          String   @default("INR")
+  planType          String   @map("plan_type")
+  billingCycle      String   @map("billing_cycle")
+  seatCount         Int      @map("seat_count")
+  paymentKind       String   @default("PLAN") @map("payment_kind") // PLAN | SEAT_TOPUP
+  quotedSubscriptionId String? @map("quoted_subscription_id") @db.Uuid
+  quotedPeriodEnd   DateTime? @map("quoted_period_end")
+  reviewReason      String?  @map("review_reason")
+  status            String   @default("created")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("org_payments")
 }
 

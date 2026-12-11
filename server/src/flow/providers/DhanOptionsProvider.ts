@@ -1,7 +1,6 @@
 import { IOptionsDataProvider, OptionTick } from './IOptionsDataProvider';
 import { SpotService } from '../services/SpotService';
 import { logger } from '../../lib/logger';
-import { prisma } from '../../db';
 
 const DHAN_BASE_URL = 'https://api.dhan.co/v2';
 
@@ -23,9 +22,7 @@ export class DhanOptionsProvider implements IOptionsDataProvider {
   private lastFailedToken: string | null = null;
   private unauthorizedCooldownUntil = 0;
 
-  constructor(clientId?: string, accessToken?: string) {
-    this.clientId = clientId || process.env.DHAN_CLIENT_ID || null;
-    this.accessToken = accessToken || process.env.DHAN_ACCESS_TOKEN || null;
+  constructor(private readonly configuredClientId?: string, private readonly configuredAccessToken?: string) {
   }
 
   async connect(): Promise<void> {
@@ -35,65 +32,26 @@ export class DhanOptionsProvider implements IOptionsDataProvider {
   }
 
   async reloadCredentials(force = false): Promise<boolean> {
-    try {
-      const envClient = process.env.DHAN_CLIENT_ID;
-      const envToken = process.env.DHAN_ACCESS_TOKEN;
-
-      if (envClient && envToken) {
-        if (!force && envToken === this.lastFailedToken && Date.now() < this.unauthorizedCooldownUntil) {
-          return false;
-        }
-        this.clientId = envClient;
-        this.accessToken = envToken;
-        if (envToken !== this.lastFailedToken) {
-          this.isUnauthorized = false;
-          this.lastError = null;
-          this.lastFailedToken = null;
-          this.unauthorizedCooldownUntil = 0;
-        }
-        return true;
-      }
-
-      const broker = await prisma.brokerConnection.findFirst({
-        where: {
-          broker: { in: ['dhan', 'DHAN', 'Dhan'] as any },
-          isActive: true,
-        },
-        orderBy: { createdAt: 'desc' },
-      });
-
-      let token = broker?.accessToken || broker?.apiKey;
-      let clientId = broker?.clientId;
-
-      if (!token && broker?.metadata) {
-        try {
-          const meta = typeof broker.metadata === 'string' ? JSON.parse(broker.metadata) : broker.metadata;
-          token = meta.accessToken || meta.token || meta.apiKey;
-          if (!clientId) clientId = meta.clientId;
-        } catch { /* malformed broker metadata: continue without metadata credentials */ }
-      }
-
-      if (clientId && token) {
-        if (!force && token === this.lastFailedToken && Date.now() < this.unauthorizedCooldownUntil) {
-          return false;
-        }
-        this.clientId = clientId;
-        this.accessToken = token;
-        if (token !== this.lastFailedToken) {
-          this.isUnauthorized = false;
-          this.lastError = null;
-          this.lastFailedToken = null;
-          this.unauthorizedCooldownUntil = 0;
-        }
-        return true;
-      }
-
-      this.lastError = 'No Dhan connection found in database or environment.';
-      return false;
-    } catch (err: any) {
-      this.lastError = err.message || 'Failed to query broker database';
+    const clientId = this.configuredClientId ?? process.env.DHAN_CLIENT_ID;
+    const token = this.configuredAccessToken ?? process.env.DHAN_ACCESS_TOKEN;
+    if (!clientId || !token) {
+      this.clientId = null;
+      this.accessToken = null;
+      this.lastError = 'The shared Dhan market feed is not configured.';
       return false;
     }
+    if (!force && token === this.lastFailedToken && Date.now() < this.unauthorizedCooldownUntil) {
+      return false;
+    }
+    this.clientId = clientId;
+    this.accessToken = token;
+    if (token !== this.lastFailedToken) {
+      this.isUnauthorized = false;
+      this.lastError = null;
+      this.lastFailedToken = null;
+      this.unauthorizedCooldownUntil = 0;
+    }
+    return true;
   }
 
   async disconnect(): Promise<void> {
@@ -229,7 +187,7 @@ export class DhanOptionsProvider implements IOptionsDataProvider {
           if (errText.includes('806') || errText.toLowerCase().includes('data api')) {
             this.lastError = 'Dhan Data APIs not enabled on this account. Enable Data APIs on web.dhan.co (My Profile → DhanHQ API → Consent for Data APIs) or generate a new token.';
           } else {
-            this.lastError = 'Dhan SuperAPI session token has expired. Daily re-authentication is required in Settings.';
+            this.lastError = 'The shared Dhan market feed token has expired.';
           }
           logger.warn(`[DhanOptionsProvider] ${this.lastError} (Polling paused for 10m until updated)`);
           break; // Stop querying remaining symbols for this poll cycle

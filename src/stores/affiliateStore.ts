@@ -94,8 +94,8 @@ export const useAffiliateStore = create<AffiliateState>((set, get) => ({
   referralCode: '',
   referralLink: '',
   commissionPercent: 20,
-  monthlyRewardPerPro: 400,
-  fixedRewardAmount: 400,
+  monthlyRewardPerPro: 300,
+  fixedRewardAmount: 300,
   userPlan: 'FREE',
   bankDetails: {type: 'BANK', accountHolder: '', accountNumber: '', ifsc: '', bankName: '', upiId: ''},
   metrics: {

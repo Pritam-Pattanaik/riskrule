@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { pipelineDb } from '../db/pipeline';
 import { authenticate } from '../middleware/auth';
-import { generateGroqJSON, streamGroqChat } from '../lib/ai/provider';
+import { generateAIJSON, streamAIChat } from '../lib/ai/provider';
 
 // ─── SEBI Compliance Disclaimer ───────────────────────────────────────────────
 // Mandatory on every customer-facing AI-generated news analysis output.
@@ -166,7 +166,10 @@ Return JSON strictly matching this schema (no additional fields):
 }`;
 
     const enrichPromise = (async () => {
-      const aiData = await generateGroqJSON([{ role: 'user', content: prompt }]);
+      const aiData = await generateAIJSON(
+        [{ role: 'user', content: prompt }],
+        { taskType: 'news_scoring', maxTokens: 1200 },
+      );
 
       // Use upsert to handle cross-process distributed race conditions gracefully
       return await pipelineDb.enrichedNews.upsert({
@@ -265,18 +268,29 @@ STRICT RULES:
 3. If asked for predictions, politely decline and explain your educational purpose.
 `;
 
-    await streamGroqChat(
+    await streamAIChat(
       [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: message }
       ],
       (chunk: string) => {
-        res.write(`data: ${JSON.stringify({ text: chunk })}\n\n`);
-      }
+        if (!res.writableEnded) {
+          res.write(`data: ${JSON.stringify({ text: chunk })}\n\n`);
+        }
+      },
+      undefined,
+      { taskType: 'coach_chat_general', maxTokens: 700 },
     );
-    res.end();
+    if (!res.writableEnded) {
+      res.end();
+    }
   } catch (error) {
-    res.status(500).end();
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Failed to stream news chat' });
+    } else if (!res.writableEnded) {
+      res.write(`data: ${JSON.stringify({ error: 'AI chat stream failed' })}\n\n`);
+      res.end();
+    }
   }
 });
 

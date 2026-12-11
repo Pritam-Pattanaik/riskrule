@@ -39,7 +39,7 @@ export default function RealityStatSection() {
             </div>
           </dl>
           <p className="mt-6 text-[17px] leading-7 text-secondary">
-            Charts and strategies are rarely the real problem—trading psychology is. Traders lose money from fear, greed, revenge trading, and breaking their own rules. RiskRule watches your behavior in real time and coaches you to stay disciplined when emotions run high.
+            A session review starts with results after charges. Compare position size, trading hours, and rule adherence alongside the trades that made or lost money.
           </p>
           <p className="mt-4 text-[12.5px] leading-5 text-tertiary">
             Source: SEBI Study of Individual F&amp;O Traders (FY25, published July 2025), after charges.

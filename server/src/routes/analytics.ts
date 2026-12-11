@@ -36,7 +36,7 @@ async function getOrCompute<T>(key: string, ttlSec: number, computeFn: () => Pro
 function getCacheKey(req: AuthRequest, name: string): string {
   const from = (req.query.from as string) || '';
   const to = (req.query.to as string) || '';
-  return `analytics:${req.userId}:${name}:${from}:${to}`;
+  return `analytics:${req.orgId ?? 'personal'}:${req.userId}:${name}:${from}:${to}`;
 }
 
 // ─── GET /api/analytics/mistakes ─────────────────────────────────────────────
@@ -48,6 +48,7 @@ router.get('/mistakes', authenticate, async (req: AuthRequest, res: Response) =>
       const trades = await prisma.trade.findMany({
         where: {
           userId: req.userId!,
+          organizationId: req.orgId ?? null,
           ...(dateFilter ? { date: dateFilter } : {}),
         },
         select: { mistakes: true, netPnl: true },
@@ -84,6 +85,7 @@ router.get('/session', authenticate, async (req: AuthRequest, res: Response) => 
       const trades = await prisma.trade.findMany({
         where: {
           userId: req.userId!,
+          organizationId: req.orgId ?? null,
           ...(dateFilter ? { date: dateFilter } : {}),
         },
         select: { date: true, netPnl: true },
@@ -126,16 +128,17 @@ router.get('/risk', authenticate, async (req: AuthRequest, res: Response) => {
     const result = await getOrCompute(cacheKey, 60, async () => {
       const userId = req.userId!;
       const dateFilter = buildDateFilter(req);
-      const closedWhere = { userId, status: { in: ['WIN', 'LOSS', 'BREAKEVEN'] }, ...(dateFilter ? { date: dateFilter } : {}) };
+      const tradeScope = { userId, organizationId: req.orgId ?? null };
+      const closedWhere = { ...tradeScope, status: { in: ['WIN', 'LOSS', 'BREAKEVEN'] }, ...(dateFilter ? { date: dateFilter } : {}) };
 
       const [totalAgg, winAgg, lossAgg] = await Promise.all([
         prisma.trade.aggregate({ where: closedWhere, _count: { id: true } }),
         prisma.trade.aggregate({
-          where: { userId, status: 'WIN', ...(dateFilter ? { date: dateFilter } : {}) },
+          where: { ...tradeScope, status: 'WIN', ...(dateFilter ? { date: dateFilter } : {}) },
           _count: { id: true }, _sum: { netPnl: true }, _avg: { netPnl: true },
         }),
         prisma.trade.aggregate({
-          where: { userId, status: 'LOSS', ...(dateFilter ? { date: dateFilter } : {}) },
+          where: { ...tradeScope, status: 'LOSS', ...(dateFilter ? { date: dateFilter } : {}) },
           _count: { id: true }, _sum: { netPnl: true }, _avg: { netPnl: true },
         }),
       ]);
@@ -169,7 +172,7 @@ router.get('/instrument-breakdown', authenticate, async (req: AuthRequest, res: 
       const userId = req.userId!;
       const dateFilter = buildDateFilter(req);
       const trades = await prisma.trade.findMany({
-        where: { userId, ...(dateFilter ? { date: dateFilter } : {}) },
+        where: { userId, organizationId: req.orgId ?? null, ...(dateFilter ? { date: dateFilter } : {}) },
         select: { instrumentType: true, market: true, direction: true, netPnl: true, status: true },
       });
 
@@ -231,6 +234,7 @@ router.get('/monthly-summary', authenticate, async (req: AuthRequest, res: Respo
       const trades = await prisma.trade.findMany({
         where: {
           userId,
+          organizationId: req.orgId ?? null,
           status: { in: ['WIN', 'LOSS', 'BREAKEVEN'] },
           ...(dateFilter ? { date: dateFilter } : {}),
         },
@@ -286,6 +290,7 @@ router.get('/strategy-comparison', authenticate, async (req: AuthRequest, res: R
       const trades = await prisma.trade.findMany({
         where: {
           userId,
+          organizationId: req.orgId ?? null,
           status: { in: ['WIN', 'LOSS', 'BREAKEVEN'] },
           ...(dateFilter ? { date: dateFilter } : {}),
         },
@@ -333,6 +338,7 @@ router.get('/charges-summary', authenticate, async (req: AuthRequest, res: Respo
       const agg = await prisma.trade.aggregate({
         where: {
           userId,
+          organizationId: req.orgId ?? null,
           status: { in: ['WIN', 'LOSS', 'BREAKEVEN'] },
           ...(dateFilter ? { date: dateFilter } : {}),
         },
@@ -371,6 +377,7 @@ router.get('/discipline-correlation', authenticate, async (req: AuthRequest, res
       const trades = await prisma.trade.findMany({
         where: {
           userId,
+          organizationId: req.orgId ?? null,
           disciplineScore: { not: null },
           status: { in: ['WIN', 'LOSS', 'BREAKEVEN'] },
           ...(dateFilter ? { date: dateFilter } : {}),

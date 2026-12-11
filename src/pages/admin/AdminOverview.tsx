@@ -1,11 +1,11 @@
-import { useState, useEffect } from 'react';
-import { motion } from 'framer-motion';
-import { Users, TrendingUp, DollarSign, Link, Brain, ArrowUpRight, ArrowDownRight, Activity, Clock } from 'lucide-react';
-import { LineChart, BarChart, Line, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import { lazy, Suspense, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Activity, ArrowUpRight, Brain, Building2, IndianRupee, Link2, TrendingUp, Users } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import type { ChartData } from './AdminOverviewTrends';
+import { useAuthStore } from '../../stores/authStore';
 import { api } from '../../lib/api';
-import AnimatedNumber from '../../components/admin/AnimatedNumber';
-import { SkeletonCard, SkeletonChart } from '../../components/admin/SkeletonLoader';
-import { HoverLift } from '../../components/ui/Motion';
+import { DashboardHeading, DashboardRefresh, DashboardState, dashboardControl, dashboardPanel } from '../../components/dashboard/DashboardParts';
 
 interface Stats {
   totalUsers: number;
@@ -13,246 +13,110 @@ interface Stats {
   totalPnl: number;
   activeBrokers: number;
   aiInsights: number;
-  userGrowth: number;
-  tradeGrowth: number;
-}
-
-interface ChartData {
-  userSignups: { date: string; count: number }[];
-  tradeVolume: { date: string; count: number; pnl: number }[];
+  userGrowth: number | null;
+  tradeGrowth: number | null;
 }
 
 interface ActivityItem {
+  id: string;
   type: string;
   description: string;
   timestamp: string;
   userId: string;
-  userName: string;
+  userName: string | null;
 }
 
-const kpiConfig = [
-  { key: 'totalUsers', label: 'Total Users', icon: Users, prefix: '', suffix: '', decimals: 0, color: 'text-info', bg: 'bg-info/10', growthKey: 'userGrowth' },
-  { key: 'totalTrades', label: 'Total Trades', icon: TrendingUp, prefix: '', suffix: '', decimals: 0, color: 'text-purple-500', bg: 'bg-purple-500/10', growthKey: 'tradeGrowth' },
-  { key: 'totalPnl', label: 'Net P&L', icon: DollarSign, prefix: '₹', suffix: '', decimals: 2, color: 'text-success', bg: 'bg-success/10', growthKey: null },
-  { key: 'activeBrokers', label: 'Active Brokers', icon: Link, prefix: '', suffix: '', decimals: 0, color: 'text-warning', bg: 'bg-warning/10', growthKey: null },
-  { key: 'aiInsights', label: 'AI Insights', icon: Brain, prefix: '', suffix: '', decimals: 0, color: 'text-indigo-500', bg: 'bg-indigo-500/10', growthKey: null },
-];
-
+const AdminOverviewTrends = lazy(() => import('./AdminOverviewTrends'));
 const periods = ['daily', 'weekly', 'monthly'] as const;
+const periodLabels = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' };
+const periodWindows = { daily: '30 days', weekly: '12 weeks', monthly: '12 months' };
+const number = new Intl.NumberFormat('en-IN');
+const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
+const activityDate = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
 
 export default function AdminOverview() {
-  const [stats, setStats] = useState<Stats | null>(null);
-  const [chartData, setChartData] = useState<ChartData | null>(null);
-  const [activities, setActivities] = useState<ActivityItem[]>([]);
-  const [period, setPeriod] = useState<'daily' | 'weekly' | 'monthly'>('daily');
-  const [loading, setLoading] = useState(true);
-  const [chartLoading, setChartLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const fetchStats = async () => {
-      try {
-        setLoading(true);
-        const [statsData, activityData] = await Promise.all([
-          api.get<Stats>('/admin/stats'),
-          api.get<{ activities: ActivityItem[] }>('/admin/stats/activity'),
-        ]);
-        setStats(statsData);
-        setActivities(activityData.activities || []);
-        setError(null);
-      } catch (err: any) {
-        setError(err.message || 'Failed to fetch dashboard data');
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchStats();
-  }, []);
-
-  useEffect(() => {
-    const fetchCharts = async () => {
-      try {
-        setChartLoading(true);
-        const data = await api.get<ChartData>(`/admin/stats/charts?period=${period}`);
-        setChartData(data);
-      } catch (err: any) {
-        console.error('Failed to fetch chart data:', err);
-      } finally {
-        setChartLoading(false);
-      }
-    };
-    fetchCharts();
-  }, [period]);
-
-  const getActivityIcon = (type: string) => {
-    switch (type) {
-      case 'signup': return <Users className="w-4 h-4 text-info" />;
-      case 'trade': return <TrendingUp className="w-4 h-4 text-success" />;
-      case 'ai_insight': return <Brain className="w-4 h-4 text-purple-500" />;
-      default: return <Activity className="w-4 h-4 text-secondary" />;
-    }
-  };
+  const [period, setPeriod] = useState<typeof periods[number]>('daily');
+  const userId = useAuthStore((state) => state.user?.id);
+  const stats = useQuery({
+    queryKey: ['admin-overview-stats', userId],
+    queryFn: ({ signal }) => api.get<Stats>('/admin/stats', signal),
+  });
+  const activity = useQuery({
+    queryKey: ['admin-overview-activity', userId],
+    queryFn: ({ signal }) => api.get<{ activity: ActivityItem[] }>('/admin/stats/activity', signal),
+  });
+  const charts = useQuery({
+    queryKey: ['admin-overview-charts', userId, period],
+    queryFn: ({ signal }) => api.get<ChartData>('/admin/stats/charts?period=' + period, signal),
+  });
+  const refreshing = stats.isFetching || charts.isFetching || activity.isFetching;
+  const metrics = stats.data && [
+    { name: 'Accounts', value: number.format(stats.data.totalUsers), change: stats.data.userGrowth, icon: Users },
+    { name: 'Trades', value: number.format(stats.data.totalTrades), change: stats.data.tradeGrowth, icon: TrendingUp },
+    { name: 'Net trading P&L', value: rupees.format(stats.data.totalPnl), icon: IndianRupee },
+    { name: 'Active broker connections', value: number.format(stats.data.activeBrokers), icon: Link2 },
+    { name: 'AI insights', value: number.format(stats.data.aiInsights), icon: Brain },
+  ];
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-primary">Dashboard Overview</h1>
-          <p className="text-secondary text-sm mt-1">Platform analytics and key metrics</p>
-        </div>
-        <div className="flex items-center gap-2 text-secondary text-sm">
-          <Clock className="w-4 h-4" />
-          <span>Last updated: {new Date().toLocaleTimeString()}</span>
-        </div>
-      </div>
+    <div className="space-y-6">
+      <DashboardHeading title="Platform overview" description="Monitor account growth, trading activity, and platform usage."
+        actions={<>
+          <Link to="/app/admin/organizations" className={dashboardControl}><Building2 size={16} aria-hidden="true" /> Organizations</Link>
+          <DashboardRefresh busy={refreshing} refresh={() => void Promise.all([stats.refetch(), charts.refetch(), activity.refetch()])} />
+        </>} />
 
-      {error && (
-        <div className="bg-danger/10 border border-danger/50 text-danger p-4 rounded-lg">
-          {error}
-        </div>
-      )}
-
-      {/* KPI Cards */}
-      {loading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-          {Array.from({ length: 5 }).map((_, i) => <SkeletonCard key={i} />)}
-        </div>
-      ) : stats && (
-        <motion.div 
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ staggerChildren: 0.1 }}
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4"
-        >
-          {kpiConfig.map((kpi) => {
-            const Icon = kpi.icon;
-            const val = (stats as any)[kpi.key] || 0;
-            const growth = kpi.growthKey ? (stats as any)[kpi.growthKey] : null;
-            return (
-              <HoverLift key={kpi.key} className="bg-surface rounded-xl border border-border p-6 hover:border-accent/30 transition-all duration-300 group">
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-secondary text-sm font-medium">{kpi.label}</span>
-                  <div className={`${kpi.bg} ${kpi.color} p-2 rounded-lg group-hover:scale-110 transition-transform`}>
-                    <Icon className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="text-2xl font-bold text-primary">
-                  <AnimatedNumber value={val} prefix={kpi.prefix} suffix={kpi.suffix} decimals={kpi.decimals} />
-                </div>
-                {growth !== null && (
-                  <div className={`flex items-center gap-1 mt-2 text-xs font-medium ${growth >= 0 ? 'text-success' : 'text-danger'}`}>
-                    {growth >= 0 ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
-                    <span>{Math.abs(growth)}% from last period</span>
-                  </div>
-                )}
-              </HoverLift>
-            );
-          })}
-        </motion.div>
-      )}
-
-      {/* Period Selector + Charts */}
-      <div className="flex items-center gap-2 mb-2">
-        <span className="text-secondary text-sm mr-2">Period:</span>
-        {periods.map((p) => (
-          <button
-            key={p}
-            onClick={() => setPeriod(p)}
-            className={`px-4 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-              period === p
-                ? 'bg-accent text-white'
-                : 'bg-surface border border-border text-secondary hover:text-primary hover:bg-surface-1'
-            }`}
-          >
-            {p.charAt(0).toUpperCase() + p.slice(1)}
-          </button>
+      {stats.isPending && <DashboardState message="Loading platform metrics…" pending />}
+      {stats.isError && <DashboardState message="Could not refresh platform metrics." retry={() => void stats.refetch()} />}
+      {metrics && <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+        {metrics.map(({ name, value, change, icon: Icon }) => (
+          <div key={name} className={dashboardPanel + ' space-y-2 p-4'}>
+            <dt className="flex items-start justify-between gap-2 text-sm text-secondary">{name}<Icon size={16} aria-hidden="true" className="shrink-0 text-accent" /></dt>
+            <dd className="break-words text-xl font-semibold tabular-nums">{value}</dd>
+            {change != null && <dd className={'text-xs ' + (change < 0 ? 'text-danger' : 'text-success')}>
+              {change > 0 ? '+' : ''}{change}% vs. preceding 30 days
+            </dd>}
+          </div>
         ))}
-      </div>
+      </dl>}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* User Signups Chart */}
-        {chartLoading ? <SkeletonChart /> : (
-          <div className="bg-surface rounded-xl border border-border p-6">
-            <h3 className="text-primary font-semibold mb-4">User Signups</h3>
-            <ResponsiveContainer width="100%" height={300}>
-              <LineChart data={chartData?.userSignups || []}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-                <XAxis dataKey="date" tick={{ fill: '#9ca3af', fontSize: 12 }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fill: '#9ca3af', fontSize: 12 }} axisLine={false} tickLine={false} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: '#1a1a2e', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 'var(--radius-lg)', color: '#fff' }}
-                  itemStyle={{ color: '#fff' }}
-                  labelStyle={{ color: '#9ca3af' }}
-                />
-                <Line type="monotone" dataKey="count" stroke="#6366f1" strokeWidth={2} dot={{ fill: '#6366f1', r: 4 }} activeDot={{ r: 6 }} />
-              </LineChart>
-            </ResponsiveContainer>
+      <section aria-labelledby="trends-heading" className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 id="trends-heading" className="text-lg font-semibold">Platform trends</h2>
+            <p className="text-xs text-secondary">{periodWindows[period]} · UTC</p>
           </div>
-        )}
+          <div role="group" aria-label="Chart period" className="flex flex-wrap gap-2">
+            {periods.map((value) => <button type="button" key={value} aria-pressed={period === value} onClick={() => setPeriod(value)}
+              className={dashboardControl + (period === value ? ' border-accent/40 text-accent' : '')}>{periodLabels[value]}</button>)}
+          </div>
+        </div>
+        {charts.isPending && <DashboardState message="Loading trends…" pending />}
+        {charts.isError && <DashboardState message="Could not refresh trends." retry={() => void charts.refetch()} />}
+        {charts.data && <Suspense fallback={<DashboardState message="Rendering trends…" pending />}>
+          <AdminOverviewTrends data={charts.data} monthly={period === 'monthly'} />
+        </Suspense>}
+      </section>
 
-        {/* Trade Volume Chart */}
-        {chartLoading ? <SkeletonChart /> : (
-          <div className="bg-surface rounded-xl border border-border p-6">
-            <h3 className="text-primary font-semibold mb-4">Trade Volume</h3>
-            <ResponsiveContainer width="100%" height={300}>
-              <BarChart data={chartData?.tradeVolume || []}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-                <XAxis dataKey="date" tick={{ fill: '#9ca3af', fontSize: 12 }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fill: '#9ca3af', fontSize: 12 }} axisLine={false} tickLine={false} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: '#1a1a2e', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 'var(--radius-lg)', color: '#fff' }}
-                  itemStyle={{ color: '#fff' }}
-                  labelStyle={{ color: '#9ca3af' }}
-                />
-                <Bar dataKey="count" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        )}
-      </div>
-
-      {/* Recent Activity */}
-      <div className="bg-surface rounded-xl border border-border p-6">
-        <h3 className="text-primary font-semibold mb-4 flex items-center gap-2">
-          <Activity className="w-5 h-5 text-accent" />
-          Recent Activity
-        </h3>
-        {loading ? (
-          <div className="space-y-4 animate-pulse">
-            {Array.from({ length: 5 }).map((_, i) => (
-              <div key={i} className="flex items-center gap-4">
-                <div className="w-8 h-8 bg-surface-1 rounded-full"></div>
-                <div className="flex-1">
-                  <div className="h-4 bg-surface-1 rounded w-3/4 mb-1"></div>
-                  <div className="h-3 bg-surface-1 rounded w-1/3"></div>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : activities.length === 0 ? (
-          <p className="text-secondary text-center py-8">No recent activity</p>
-        ) : (
-          <div className="space-y-3 max-h-96 overflow-y-auto">
-            {activities.map((activity, i) => (
-              <div key={i} className="flex items-start gap-3 p-3 rounded-lg hover:bg-surface-1 transition-colors">
-                <div className="w-8 h-8 rounded-full bg-surface-1 flex items-center justify-center flex-shrink-0 mt-0.5">
-                  {getActivityIcon(activity.type)}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-primary text-sm">
-                    <span className="font-medium">{activity.userName}</span>{' '}
-                    <span className="text-secondary">{activity.description}</span>
-                  </p>
-                  <p className="text-text-secondary text-xs mt-0.5">
-                    {new Date(activity.timestamp).toLocaleString()}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      <section aria-labelledby="activity-heading" className={dashboardPanel + ' space-y-3 p-4'}>
+        <h2 id="activity-heading" className="flex items-center gap-2 text-lg font-semibold"><Activity size={18} aria-hidden="true" /> Recent activity</h2>
+        {activity.isPending && <DashboardState message="Loading activity…" pending />}
+        {activity.isError && <DashboardState message="Could not refresh activity." retry={() => void activity.refetch()} />}
+        {activity.data?.activity.length === 0 && <p className="text-sm text-secondary">No recent activity.</p>}
+        <ul className="divide-y divide-border">
+          {activity.data?.activity.map((item) => (
+            <li key={item.type + ':' + item.id}>
+              <Link to={'/app/admin/users/' + item.userId} className="flex items-center justify-between gap-3 rounded-lg px-2 py-3 hover:bg-surface-2">
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium">{item.userName ?? 'Unnamed account'}</span>
+                  <span className="text-xs text-secondary">{item.description} · {activityDate.format(new Date(item.timestamp))}</span>
+                </span>
+                <ArrowUpRight size={16} aria-hidden="true" className="shrink-0 text-secondary" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
     </div>
   );
 }

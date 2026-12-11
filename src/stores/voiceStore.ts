@@ -227,11 +227,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => ({
   loadVoices: async () => {
     if (get().voicesLoaded) return;
     try {
-      const token = localStorage.getItem('token') || '';
       const res = await fetch('/api/voice/voices', {
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
         credentials: 'include',
       });
       if (res.ok) {

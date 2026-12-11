@@ -14,13 +14,24 @@ import { FLAGS, SOURCE_CONFIG, MARKET_HOURS } from '../config';
 import { RateLimiter } from './RateLimiter';
 import { buildDedupeHash, getExistingHashes } from '../processing/Deduper';
 import { tagSectors, isIndiaRelevant } from '../processing/EntityTagger';
-import { pipelineDb } from '../../db/pipeline';
+import { pipelineDb, formatShortDbError, isPipelineDbConnectivityError } from '../../db/pipeline';
 import { queue, QUEUES } from '../queue/InProcessQueue';
 
 import { fetchMarketAux } from './sources/marketaux';
 import { yahooNewsService } from '../../market/YahooNewsService';
 
 const rateLimiter = new RateLimiter(SOURCE_CONFIG);
+const PIPELINE_DB_COOLDOWN_MS = 15 * 60_000;
+let pipelineDbCooldownUntil = 0;
+
+function pausePipelineDbWrites(reason: string): void {
+  const now = Date.now();
+  const wasCooling = now < pipelineDbCooldownUntil;
+  pipelineDbCooldownUntil = now + PIPELINE_DB_COOLDOWN_MS;
+  if (!wasCooling) {
+    logger.warn(`[SourceRegistry] Pipeline DB unavailable (${reason}) — pausing news DB writes for 15m.`);
+  }
+}
 
 // Track scheduled tasks for graceful shutdown
 const scheduledTasks: cron.ScheduledTask[] = [];
@@ -60,6 +71,7 @@ async function ingestFromSource(
   fetcher: () => Promise<Array<{ headline: string; body?: string; publishedAt: Date; url?: string; externalId?: string; rawPayload: Record<string, unknown> }>>
 ): Promise<void> {
   if (!rateLimiter.canPoll(sourceName)) return;
+  if (Date.now() < pipelineDbCooldownUntil) return;
 
   try {
     const rawItems = await fetcher();
@@ -91,7 +103,13 @@ async function ingestFromSource(
 
     // 3. Batch deduplication check: 1 single DB query instead of N queries
     const allHashes = itemWithHashes.map(x => x.dedupeHash);
-    const existingHashSet = await getExistingHashes(allHashes);
+    let existingHashSet: Set<string>;
+    try {
+      existingHashSet = await getExistingHashes(allHashes);
+    } catch (dbErr: any) {
+      pausePipelineDbWrites(formatShortDbError(dbErr));
+      return;
+    }
 
     // 4. Ingest and queue new items
     for (const { item, dedupeHash, sectors } of itemWithHashes) {
@@ -130,8 +148,12 @@ async function ingestFromSource(
         // Unique constraint violation means race condition — item was just inserted by concurrent poll
         if (dbErr.code === 'P2002') {
           duplicates++;
+        } else if (isPipelineDbConnectivityError(dbErr)) {
+          pausePipelineDbWrites(formatShortDbError(dbErr));
+          return;
         } else {
-          logger.error(`[SourceRegistry:${sourceName}] DB write failed: ${dbErr.message}`);
+          logger.error(`[SourceRegistry:${sourceName}] DB write failed: ${formatShortDbError(dbErr)}`);
+          break;
         }
       }
     }

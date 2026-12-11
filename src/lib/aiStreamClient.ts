@@ -26,7 +26,6 @@ export async function streamAIInference({
   let accumulatedText = '';
   let completedMetadata: any = null;
   const baseUrl = endpoint.startsWith('/api') ? endpoint : `${BASE_URL}${endpoint}`;
-  const token = localStorage.getItem('token') || '';
   const csrf = await getCsrfToken();
 
   try {
@@ -36,7 +35,6 @@ export async function streamAIInference({
         'Content-Type': 'application/json',
         'x-requested-with': 'XMLHttpRequest',
         ...(csrf ? { 'CSRF-Token': csrf } : {}),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         'Accept': 'text/event-stream, application/json',
       },
       credentials: 'include',
@@ -72,15 +70,15 @@ export async function streamAIInference({
     }
 
     const decoder = new TextDecoder('utf-8');
-    let done = false;
+    let completed = false;
     let currentEvent = 'chunk';
     let lineBuffer = '';
 
-    while (!done) {
-      const { value, done: readerDone } = await reader.read();
-      done = readerDone;
-      if (value) {
-        lineBuffer += decoder.decode(value, { stream: !done });
+    try {
+      while (!completed) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        lineBuffer += decoder.decode(value, { stream: true });
         const lines = lineBuffer.split('\n');
         // Keep the last incomplete line in lineBuffer
         lineBuffer = lines.pop() || '';
@@ -100,7 +98,7 @@ export async function streamAIInference({
           if (line.startsWith('data:')) {
             const dataStr = line.substring(5).trim();
             if (dataStr === '[DONE]') {
-              done = true;
+              completed = true;
               break;
             }
 
@@ -119,12 +117,17 @@ export async function streamAIInference({
               onDiscipline?.(parsed);
             } else if (currentEvent === 'done') {
               completedMetadata = parsed;
-              done = true;
+              completed = true;
+              break;
             }
           }
         }
       }
+    } finally {
+      void reader.cancel().catch(() => {});
+      reader.releaseLock();
     }
+    if (!completed) throw new Error('Lunar stopped before finishing the reply. Try again.');
 
     onComplete?.(accumulatedText.trim(), completedMetadata);
     return accumulatedText.trim();

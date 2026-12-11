@@ -23,7 +23,7 @@ const faqs: { category: Category; q: string; a: string }[] = [
   { category: 'ai', q: 'How is Lunar AI different from a trading bot?', a: 'Lunar AI reviews your trading history and helps you spot habits such as sizing up after a loss or trading outside your planned hours. It does not trade and it does not give buy or sell calls.' },
   { category: 'ai', q: 'Does the AI calculate my P&L?', a: 'No. RiskRule calculates P&L, win rate, drawdown and discipline scores. The AI explains figures it is given, so it cannot invent your results.' },
   { category: 'ai', q: 'Can the coach read its replies aloud?', a: 'Yes. Voice playback is available on PRO and ELITE, including Hindi voices.' },
-  { category: 'billing', q: 'What does each plan cost?', a: 'Starter is free. PRO is ₹1,499 a month, or ₹1,199 a month billed yearly. ELITE is ₹3,999 a month, or ₹3,199 a month billed yearly.' },
+  { category: 'billing', q: 'What does each plan cost?', a: 'Starter is free. Choose Monthly or Yearly on the pricing page to see the current checkout price for PRO and ELITE.' },
   { category: 'billing', q: 'How do I pay, and can I cancel?', a: 'Payments are processed by Razorpay. You can cancel from the billing section of your settings with no termination fee.' },
   { category: 'billing', q: 'Is RiskRule a registered investment adviser?', a: 'No. RiskRule is a journaling, analytics and AI-coaching tool. Nothing in it is a recommendation to buy or sell, and trading involves risk of loss.' },
 ];

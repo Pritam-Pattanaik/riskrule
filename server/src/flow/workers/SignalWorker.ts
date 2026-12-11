@@ -160,8 +160,8 @@ class SignalWorker {
         this.broadcastToSSEClients(symbol, intelligence);
       }
 
-      // ── 8. Regenerate narrative if signals changed ─────────────────────────
-      if (hasChanged) {
+      // ── 8. Regenerate narrative only on real signal shifts (never 5s heartbeats) ──
+      if (this.shouldRefreshNarrative(prev, intelligence)) {
         // Fire-and-forget — narrative generation is async and cached
         NarrativeEngine.generateNarrative(intelligence).catch(err =>
           logger.error(`[SignalWorker] Narrative generation failed for ${symbol}:`, err)
@@ -204,6 +204,18 @@ class SignalWorker {
     return false;
   }
 
+  private shouldRefreshNarrative(prev: FlowIntelligence | undefined, curr: FlowIntelligence): boolean {
+    if (!curr.isSpotLive && curr.spotPrice <= 0) return false;
+    if (!prev) return true;
+    if (prev.overallBias !== curr.overallBias) return true;
+    if (prev.agreementScore !== curr.agreementScore) return true;
+    if (prev.supportStrike !== curr.supportStrike) return true;
+    if (prev.resistanceStrike !== curr.resistanceStrike) return true;
+    if (prev.pcrSignal !== curr.pcrSignal) return true;
+    if (Math.abs(prev.spotChangePct - curr.spotChangePct) >= 0.25) return true;
+    return false;
+  }
+
   private broadcastToSSEClients(symbol: string, intelligence: FlowIntelligence): void {
     const clients = sseClients.get(symbol);
     if (!clients || clients.size === 0) return;
@@ -212,6 +224,10 @@ class SignalWorker {
     const toRemove: Response[] = [];
 
     for (const res of clients) {
+      if (res.destroyed || res.writableEnded) {
+        toRemove.push(res);
+        continue;
+      }
       try {
         res.write(data);
       } catch (_err) {

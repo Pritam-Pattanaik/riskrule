@@ -1,6 +1,6 @@
 /**
  * Centralized API client for RiskRule backend.
- * Automatically attaches JWT token from localStorage.
+ * Authentication uses HttpOnly cookies + double-submit CSRF tokens.
  */
 
 // Determine the API base URL.
@@ -17,48 +17,44 @@ function resolveBaseUrl(): string {
 
 export const BASE_URL = resolveBaseUrl();
 
-function getToken(): string | null {
-  const token = localStorage.getItem('token');
-  if (token && token !== 'cookie' && token !== 'null' && token !== 'undefined' && token.trim() !== '') {
-    return token.trim();
-  }
-  return null;
-}
-
 let csrfToken: string | null = null;
+let csrfRequest: Promise<string> | null = null;
 
 export function clearCsrfToken() {
   csrfToken = null;
+  csrfRequest = null;
 }
 
 export async function getCsrfToken(): Promise<string> {
   if (csrfToken) return csrfToken;
-  try {
-    const res = await fetch(`${BASE_URL}/auth/csrf`, { credentials: 'include' });
+  if (csrfRequest) return csrfRequest;
+
+  const pending = fetch(`${BASE_URL}/auth/csrf`, { credentials: 'include' }).then(async (res) => {
     if (!res.ok) throw new Error(`CSRF endpoint returned ${res.status}`);
-    const data = await res.json();
-    csrfToken = data.csrfToken || '';
-    return csrfToken;
-  } catch (err) {
-    console.error('Failed to fetch CSRF token', err);
-    return '';
-  }
+    const { csrfToken: token } = await res.json();
+    if (typeof token !== 'string' || !token) throw new Error('CSRF endpoint returned no token');
+    if (csrfRequest === pending) csrfToken = token;
+    return token;
+  }).catch(() => '').finally(() => {
+    if (csrfRequest === pending) csrfRequest = null;
+  });
+  csrfRequest = pending;
+  return pending;
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getToken();
-  const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(options.method || 'GET');
+async function request<T>(path: string, options: RequestInit = {}, retriedCsrf = false): Promise<T> {
+  const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes((options.method || 'GET').toUpperCase());
   let csrf = '';
-  
+
   if (isMutation) {
     csrf = await getCsrfToken();
+    if (!csrf) throw new Error('Could not verify your session. Try again.');
   }
 
   const headers: HeadersInit = {
     'Content-Type': 'application/json',
     // csrf-csrf reads 'csrf-token' header
     ...(csrf ? { 'csrf-token': csrf } : {}),
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(options.headers || {}),
   };
 
@@ -68,13 +64,14 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     headers,
   });
 
-  // If CSRF token expired/invalid, clear it so next request fetches a fresh one
-  if (res.status === 403) {
-    clearCsrfToken();
-  }
-
   if (!res.ok) {
     const errData = await res.json().catch(() => ({ error: res.statusText }));
+    if (errData.code === 'INVALID_CSRF_TOKEN') {
+      clearCsrfToken();
+      if (isMutation && !retriedCsrf) {
+        return request<T>(path, options, true);
+      }
+    }
     const error: any = new Error(errData.error || `HTTP ${res.status}`);
     error.status = res.status;
     error.code = errData.code;
@@ -88,7 +85,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  get: <T>(path: string) => request<T>(path, { method: 'GET' }),
+  get: <T>(path: string, signal?: AbortSignal) => request<T>(path, { method: 'GET', signal }),
   post: <T>(path: string, body: unknown) =>
     request<T>(path, { method: 'POST', body: JSON.stringify(body) }),
   put: <T>(path: string, body: unknown) =>

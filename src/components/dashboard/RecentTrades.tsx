@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import type { Trade } from '../../types';
@@ -5,7 +6,7 @@ import { formatCurrency, formatDate } from '../../lib/analytics';
 import { tradeDate } from '../../lib/tradePeriod';
 
 export default function RecentTrades({ trades, period }: { trades: Trade[]; period: string }) {
-  const recent = [...trades].sort((a, b) => Date.parse(tradeDate(b)) - Date.parse(tradeDate(a))).slice(0, 5);
+  const recent = useMemo(() => [...trades].sort((a, b) => Date.parse(tradeDate(b)) - Date.parse(tradeDate(a))).slice(0, 5), [trades]);
   if (!recent.length) return <p className="py-5 text-sm text-secondary">No trades in this period.</p>;
   return (
     <ul className="divide-y divide-primary/10">

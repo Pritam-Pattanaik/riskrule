@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { lockService } from '../services/lockService';
 import { getAIProvider } from '../lib/ai/providerFactory';
+import { hasPromptInjection, redactPII, sanitizePromptText } from '../lib/ai/promptGuard';
 import { logger } from '../lib/logger';
 
 const router = Router();
@@ -44,7 +45,20 @@ Guidelines:
 - Never give stock tips, trade calls, or financial advice, and never claim unsupported brokers have auto-sync.`;
 
 function stripControlChars(value: string): string {
-  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
+  let sanitized = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    const isDisallowedControl =
+      code <= 0x08 ||
+      code === 0x0b ||
+      code === 0x0c ||
+      (code >= 0x0e && code <= 0x1f) ||
+      code === 0x7f;
+    if (!isDisallowedControl) {
+      sanitized += value[i];
+    }
+  }
+  return sanitized.trim();
 }
 
 // POST /api/public-chat — rate-limited visitor assistant fallback
@@ -55,24 +69,28 @@ router.post('/', lockService.authRateLimit(20, 10 * 60_000), async (req: Request
     return;
   }
 
-  const cleanMessage = stripControlChars(parsed.data.message);
+  const cleanMessage = redactPII(sanitizePromptText(parsed.data.message, 400));
   if (!cleanMessage) {
     res.status(400).json({ error: 'Message cannot be empty' });
     return;
   }
+  if (hasPromptInjection(parsed.data.message)) {
+    res.status(400).json({ error: 'Please ask a straightforward question about RiskRule features or pricing.' });
+    return;
+  }
 
-  const pageContext = parsed.data.page ? `\nCurrent visitor page: ${stripControlChars(parsed.data.page)}` : '';
+  const pageContext = parsed.data.page ? `\nCurrent visitor page: ${sanitizePromptText(parsed.data.page, 80)}` : '';
   const messages = [
     { role: 'system' as const, content: `${RISKRULE_GUIDE_SYSTEM_PROMPT}${pageContext}` },
     ...(parsed.data.history || []).map((item) => ({
       role: item.role,
-      content: stripControlChars(item.text),
+      content: redactPII(sanitizePromptText(item.text, 500)),
     })),
     { role: 'user' as const, content: cleanMessage },
   ];
 
   const abortController = new AbortController();
-  const timeout = setTimeout(() => abortController.abort(), 7500);
+  const timeout = setTimeout(() => abortController.abort(), 9000);
 
   try {
     const provider = getAIProvider();
@@ -83,6 +101,7 @@ router.post('/', lockService.authRateLimit(20, 10 * 60_000), async (req: Request
         rawReply += chunk;
       },
       abortController.signal,
+      { tier: 'fast', maxTokens: 350, temperature: 0.3, timeoutMs: 8500 },
     );
 
     const cleaned = rawReply

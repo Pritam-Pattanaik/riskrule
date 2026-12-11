@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { api, BASE_URL } from '../lib/api';
-import { toast } from 'sonner';
+import { api } from '../lib/api';
+import { openServerEvents } from '../lib/serverEvents';
 import { useVoiceStore } from './voiceStore';
 
 export type NotificationCategory = 'Trading' | 'Risk' | 'Market' | 'AI' | 'Reports';
@@ -23,6 +23,10 @@ export interface NotificationItem {
 
 export type NotificationFilter = 'All' | NotificationCategory | 'Unread';
 
+export function notificationActionPath(value?: string) {
+  return value?.startsWith('/') && !value.startsWith('//') && !value.includes('\\') ? value : null;
+}
+
 interface NotificationState {
   notifications: NotificationItem[];
   filter: NotificationFilter;
@@ -31,6 +35,10 @@ interface NotificationState {
   soundVolume: number;
   isConnected: boolean; // For SSE state
   error: string | null;
+  actionError: string | null;
+  isLoading: boolean;
+  owner: string | null;
+  arrivals: NotificationItem[];
 
   // ── System (OS) Notification Preferences ──────────────────────────────
   globalNotificationsEnabled: boolean;
@@ -43,7 +51,8 @@ interface NotificationState {
   
   // Actions
   fetchNotifications: () => Promise<void>;
-  initializeSSE: () => void;
+  startSession: (userId: string) => () => void;
+  dismissArrival: (id: string) => void;
   markAsRead: (id: string) => Promise<void>;
   markAllAsRead: () => Promise<void>;
   clearAll: () => Promise<void>;
@@ -62,8 +71,20 @@ interface NotificationState {
   setSystemNotifCallback: (cb: ((item: NotificationItem) => void) | null) => void;
 }
 
-// Global SSE connection instance so it's not duplicated
-let eventSource: EventSource | null = null;
+let eventSource: ReturnType<typeof openServerEvents> | null = null;
+let sessionVersion = 0;
+let fetchVersion = 0;
+const seen = new Set<string>();
+const HISTORY_LIMIT = 100;
+const ARRIVAL_LIMIT = 5;
+
+function remember(id: string) {
+  seen.add(id);
+  if (seen.size > HISTORY_LIMIT * 3) {
+    const oldest = seen.values().next().value;
+    if (oldest) seen.delete(oldest);
+  }
+}
 
 export const useNotificationStore = create<NotificationState>()(
   persist(
@@ -75,6 +96,10 @@ export const useNotificationStore = create<NotificationState>()(
       soundVolume: 0.5,
       isConnected: false,
       error: null,
+      actionError: null,
+      isLoading: false,
+      owner: null,
+      arrivals: [],
 
       // ── System Notification State ─────────────────────────────────────
       globalNotificationsEnabled: true,
@@ -84,161 +109,107 @@ export const useNotificationStore = create<NotificationState>()(
       flashTabTitle: true,
       _systemNotifCallback: null,
 
+
       fetchNotifications: async () => {
+        if (!get().owner) return;
+        const request = ++fetchVersion;
+        const existing = new Set(get().notifications.map(item => item.id));
+        set({ isLoading: true, error: null });
         try {
-          const data = await api.get<NotificationItem[]>('/notifications');
-          set({ notifications: data, error: null });
-        } catch (error: any) {
-          console.error('[Notifications] Fetch error:', error);
-          set({ error: error.message || 'Failed to load notifications' });
+          const history = await api.get<NotificationItem[]>('/notifications');
+          if (request !== fetchVersion) return;
+          const historyIds = new Set(history.map(item => item.id));
+          historyIds.forEach(remember);
+          const live = get().notifications.filter(item => !existing.has(item.id) && !historyIds.has(item.id));
+          set({ notifications: [...live, ...history].sort((a, b) => b.timestamp - a.timestamp).slice(0, HISTORY_LIMIT), isLoading: false });
+        } catch {
+          if (request === fetchVersion) set({ error: 'Could not load notifications.', isLoading: false });
         }
       },
 
-      initializeSSE: () => {
-        const token = localStorage.getItem('token');
-        if (!token) return;
+      startSession: userId => {
+        const session = ++sessionVersion;
+        ++fetchVersion;
+        eventSource?.close();
+        eventSource = null;
+        seen.clear();
+        set({ owner: userId, notifications: [], arrivals: [], isPanelOpen: false, filter: 'All', isLoading: true, isConnected: false, error: null, actionError: null });
 
-        // If already connected or connecting, do not re-initialize
-        if (eventSource && (eventSource.readyState === EventSource.OPEN || eventSource.readyState === EventSource.CONNECTING)) {
-          return;
-        }
+        const stream = openServerEvents('/notifications/stream', {
+          open: () => {
+            if (session !== sessionVersion) return;
+            set({ isConnected: true });
+            void get().fetchNotifications();
+          },
+          disconnect: () => {
+            if (session === sessionVersion) set({ isConnected: false });
+          },
+          message: (event) => {
+            if (session !== sessionVersion || event.type !== 'new_notification') return;
+            let parsed: NotificationItem & { createdAt?: string };
+            try { parsed = JSON.parse(event.data); } catch { return; }
+            if (!parsed || typeof parsed.id !== 'string' || !parsed.id || seen.has(parsed.id)) return;
 
-        if (eventSource) {
-          eventSource.close();
-        }
-
-        // Pass token in URL for bulletproof authentication across all environments
-        const sseUrl = token
-          ? `${BASE_URL}/notifications/stream?token=${encodeURIComponent(token)}`
-          : `${BASE_URL}/notifications/stream`;
-
-        eventSource = new EventSource(sseUrl, { withCredentials: true });
-
-        eventSource.onopen = () => {
-          console.log('[Notifications] SSE Connected');
-          set({ isConnected: true });
-        };
-
-        eventSource.onerror = (err) => {
-          console.error('[Notifications] SSE Error:', err);
-          set({ isConnected: false });
-          // EventSource will automatically try to reconnect
-        };
-
-        // Listen for new notifications
-        eventSource.addEventListener('new_notification', (e) => {
-          try {
-            const parsed = JSON.parse(e.data);
-            const newItem: NotificationItem = {
-              id: parsed.id,
-              title: parsed.title,
-              description: parsed.description,
-              timestamp: new Date(parsed.createdAt).getTime(),
-              category: parsed.category,
-              priority: parsed.priority,
-              displayScope: parsed.displayScope || 'both',
-              isRead: parsed.isRead,
-              actionLabel: parsed.actionLabel,
-              actionUrl: parsed.actionUrl,
-            };
-
-            set((state) => {
-              // Grouping / De-duplication: Ignore exact same title within 5 minutes
-              const isDuplicate = state.notifications.some(n => 
-                !n.isRead && 
-                n.title === newItem.title && 
-                (newItem.timestamp - n.timestamp) < 5 * 60 * 1000
-              );
-
-              if (isDuplicate) {
-                return state;
-              }
-
-              // Keep maximum of 50 notifications to prevent memory bloat
-              const updated = [newItem, ...state.notifications].slice(0, 50);
-              
-              return { notifications: updated, error: null };
-            });
-
-            // Trigger a UI Toast Notification for real-time visibility
-            toast.info(newItem.title, {
-              description: newItem.description,
-              duration: newItem.priority === 'Critical' ? 10000 : 5000,
-            });
-
-            // ── Fire system (OS) notification via registered callback ───
-            const callback = get()._systemNotifCallback;
-            if (callback) {
-              callback(newItem);
+            remember(parsed.id);
+            const createdAt = parsed.createdAt ? Date.parse(parsed.createdAt) : parsed.timestamp;
+            const item: NotificationItem = { ...parsed, timestamp: Number.isFinite(createdAt) ? createdAt : Date.now(), displayScope: parsed.displayScope ?? 'both' };
+            const inApp = !item.isRead && item.displayScope !== 'global';
+            set(state => ({
+              notifications: [item, ...state.notifications].slice(0, HISTORY_LIMIT),
+              arrivals: inApp ? [...state.arrivals, item].slice(-ARRIVAL_LIMIT) : state.arrivals,
+            }));
+            if (item.isRead) return;
+            get()._systemNotifCallback?.(item);
+            if (inApp) {
+              try { useVoiceStore.getState().speakNotification(item.title, item.description); } catch { /* Voice is optional. */ }
             }
-
-            // ── Auto-speak notification if Voice AI engine is enabled ───
-            try {
-              useVoiceStore.getState().speakNotification(newItem.title, newItem.description);
-            } catch (vErr) {
-              console.warn('[Notifications] Voice speak error:', vErr);
-            }
-
-            // Auto-dismiss (mark as read) for Information and Success after 8 seconds
-            if (newItem.priority === 'Information' || newItem.priority === 'Success') {
-              setTimeout(() => {
-                get().markAsRead(newItem.id);
-              }, 8000);
-            }
-          } catch (error) {
-            console.error('[Notifications] Failed to parse SSE event:', error);
-          }
+          },
         });
+        eventSource = stream;
+
+        void get().fetchNotifications();
+        return () => {
+          stream.close();
+          if (session !== sessionVersion) return;
+          ++sessionVersion;
+          ++fetchVersion;
+          eventSource = null;
+          seen.clear();
+          set({ owner: null, notifications: [], arrivals: [], isConnected: false, isLoading: false, isPanelOpen: false, error: null, actionError: null });
+        };
       },
 
-      markAsRead: async (id) => {
-        // Optimistic UI update
-        set((state) => ({
-          notifications: state.notifications.map(n => 
-            n.id === id ? { ...n, isRead: true } : n
-          )
-        }));
+      dismissArrival: id => set(state => ({ arrivals: state.arrivals.filter(item => item.id !== id) })),
 
-        try {
-          await api.patch(`/notifications/${id}/read`, {});
-        } catch (e) {
-          console.error('Failed to mark read', e);
-        }
+      markAsRead: id => applyNotificationChange(
+        () => api.patch(`/notifications/${encodeURIComponent(id)}/read`, {}),
+        items => items.map(item => item.id === id ? { ...item, isRead: true } : item),
+        'Could not mark the notification as read.',
+      ),
+
+      markAllAsRead: () => {
+        const ids = new Set(get().notifications.map(item => item.id));
+        return applyNotificationChange(
+          () => api.patch('/notifications/read-all', {}),
+          items => items.map(item => ids.has(item.id) ? { ...item, isRead: true } : item),
+          'Could not mark all notifications as read.',
+        );
       },
 
-      markAllAsRead: async () => {
-        set((state) => ({
-          notifications: state.notifications.map(n => ({ ...n, isRead: true }))
-        }));
-
-        try {
-          await api.patch(`/notifications/read-all`, {});
-        } catch (e) {
-          console.error('Failed to mark all read', e);
-        }
+      clearAll: () => {
+        const ids = new Set(get().notifications.map(item => item.id));
+        return applyNotificationChange(
+          () => api.delete('/notifications'),
+          items => items.filter(item => !ids.has(item.id)),
+          'Could not clear notifications.',
+        );
       },
 
-      clearAll: async () => {
-        set({ notifications: [] });
-
-        try {
-          await api.delete(`/notifications`);
-        } catch (e) {
-          console.error('Failed to clear all', e);
-        }
-      },
-
-      deleteNotification: async (id) => {
-        set((state) => ({
-          notifications: state.notifications.filter(n => n.id !== id)
-        }));
-
-        try {
-          await api.delete(`/notifications/${id}`);
-        } catch (e) {
-          console.error('Failed to delete', e);
-        }
-      },
+      deleteNotification: id => applyNotificationChange(
+        () => api.delete(`/notifications/${encodeURIComponent(id)}`),
+        items => items.filter(item => item.id !== id),
+        'Could not delete the notification.',
+      ),
 
       setFilter: (filter) => set({ filter }),
       
@@ -288,3 +259,25 @@ export const useNotificationStore = create<NotificationState>()(
   )
 );
 
+
+async function applyNotificationChange(
+  request: () => Promise<unknown>,
+  update: (items: NotificationItem[]) => NotificationItem[],
+  failure: string,
+) {
+  const session = sessionVersion;
+  if (!useNotificationStore.getState().owner) return;
+  useNotificationStore.setState({ actionError: null });
+  try {
+    await request();
+    if (session !== sessionVersion) return;
+    ++fetchVersion;
+    useNotificationStore.setState(state => {
+      const notifications = update(state.notifications);
+      const unread = new Set(notifications.filter(item => !item.isRead).map(item => item.id));
+      return { notifications, arrivals: state.arrivals.filter(item => unread.has(item.id)), isLoading: false };
+    });
+  } catch {
+    if (session === sessionVersion) useNotificationStore.setState({ actionError: failure });
+  }
+}

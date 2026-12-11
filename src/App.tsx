@@ -1,41 +1,41 @@
 import React, { Suspense, useEffect } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { Toaster } from 'sonner';
-import Sidebar from './components/layout/Sidebar';
-import Header from './components/layout/Header';
-import PageWrapper from './components/layout/PageWrapper';
 import MarketingLayout from './components/layout/MarketingLayout';
 import { RouteMetadata } from './components/layout/RouteMetadata';
 import ProtectedRoute from './components/layout/ProtectedRoute';
-import AdminLayout from './components/layout/AdminLayout';
 import { PageLoadingFallback } from './components/ui/PageLoadingFallback';
 import { useUIStore } from './stores/uiStore';
-import { useAutoSync } from './hooks/useAutoSync';
-import { CommandPalette } from './components/ui/CommandPalette';
-import { ErrorBoundary } from './components/ui/ErrorBoundary';
-import { AsyncStateBoundary } from './components/ui/AsyncStateBoundary';
-import { useMarketQuoteStore } from './stores/marketQuoteStore';
-import { useSystemNotifications } from './hooks/useSystemNotifications';
-import { cn } from './lib/cn';
 import { SYSTEM_COLOR_QUERY } from './lib/workspaceAppearance';
+import { useAuthStore } from './stores/authStore';
+import { preloadRouteChunks } from './lib/prefetch';
+import { CookieConsentProvider } from './components/cookies/CookieConsentProvider';
+import { useCookieConsent } from './components/cookies/cookieConsentContext';
+import { AnalyticsManager } from './components/cookies/AnalyticsManager';
 
 const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : React.useLayoutEffect;
 
-const Dashboard = React.lazy(() => import('./pages/Dashboard'));
-const Trades = React.lazy(() => import('./pages/Trades'));
-const Analytics = React.lazy(() => import('./pages/Analytics'));
-const KnowledgeVault = React.lazy(() => import('./pages/KnowledgeVault'));
-const Goals = React.lazy(() => import('./pages/Goals'));
-const Journal = React.lazy(() => import('./pages/Journal'));
-const Markets = React.lazy(() => import('./pages/Markets'));
-const AICoach = React.lazy(() => import('./pages/AICoach'));
-const Strategies = React.lazy(() => import('./pages/Strategies'));
-const Settings = React.lazy(() => import('./pages/Settings'));
-const Flow = React.lazy(() => import('./pages/Flow'));
-const Affiliate = React.lazy(() => import('./pages/Affiliate'));
+// Preload active route chunks right at boot in parallel with /api/auth/me and initial hydration.
+if (typeof window !== 'undefined') {
+  preloadRouteChunks(window.location.pathname);
+}
+
+const MainLayout = React.lazy(() => import('./components/layout/MainLayout'));
+const AdminLayout = React.lazy(() => import('./components/layout/AdminLayout'));
+const OrgLayout = React.lazy(() => import('./components/layout/OrgLayout'));
+const CookieConsent = React.lazy(() =>
+  import('./components/cookies/CookieConsent').then((m) => ({ default: m.CookieConsent })),
+);
+const CookieSettingsModal = React.lazy(() =>
+  import('./components/cookies/CookieSettingsModal').then((m) => ({ default: m.CookieSettingsModal })),
+);
+
 const ReferralRedirect = React.lazy(() => import('./pages/ReferralRedirect'));
 const Login = React.lazy(() => import('./pages/auth/Login'));
 const Signup = React.lazy(() => import('./pages/auth/Signup'));
+const OrgLogin = React.lazy(() => import('./pages/auth/OrgLogin'));
+const OrgSignup = React.lazy(() => import('./pages/auth/OrgSignup'));
+const ForcePasswordChange = React.lazy(() => import('./pages/auth/ForcePasswordChange'));
 const ForgotPassword = React.lazy(() => import('./pages/auth/ForgotPassword'));
 const ResetPassword = React.lazy(() => import('./pages/auth/ResetPassword'));
 const Home = React.lazy(() => import('./pages/marketing/Home'));
@@ -48,8 +48,8 @@ const ChangelogPage = React.lazy(() => import('./pages/marketing/ChangelogPage')
 const About = React.lazy(() => import('./pages/marketing/About'));
 const Pricing = React.lazy(() => import('./pages/marketing/Pricing'));
 const Privacy = React.lazy(() => import('./pages/marketing/Privacy'));
+const CookiePolicy = React.lazy(() => import('./pages/marketing/CookiePolicy'));
 const Terms = React.lazy(() => import('./pages/marketing/Terms'));
-const AdminDashboard = React.lazy(() => import('./pages/AdminDashboard'));
 const AdminOverview = React.lazy(() => import('./pages/admin/AdminOverview'));
 const AdminUsers = React.lazy(() => import('./pages/admin/AdminUsers'));
 const AdminUserDetail = React.lazy(() => import('./pages/admin/AdminUserDetail'));
@@ -61,73 +61,31 @@ const AdminAIMonitor = React.lazy(() => import('./pages/admin/AdminAIMonitor'));
 const AdminAuditLogs = React.lazy(() => import('./pages/admin/AdminAuditLogs'));
 const AdminSystemSettings = React.lazy(() => import('./pages/admin/AdminSystemSettings'));
 const AdminAffiliates = React.lazy(() => import('./pages/admin/AdminAffiliates'));
-const SystemHealth = React.lazy(() => import('./pages/SystemHealth'));
+const AdminOrganizations = React.lazy(() => import('./pages/admin/AdminOrganizations'));
+const AdminOrgDetail = React.lazy(() => import('./pages/admin/AdminOrgDetail'));
+const OrgOverview = React.lazy(() => import('./pages/org/OrgOverview'));
+const OrgStudents = React.lazy(() => import('./pages/org/OrgStudents'));
+const OrgStudentDetail = React.lazy(() => import('./pages/org/OrgStudentDetail'));
+const OrgBatches = React.lazy(() => import('./pages/org/OrgBatches'));
+const OrgStaff = React.lazy(() => import('./pages/org/OrgStaff'));
+const OrgVault = React.lazy(() => import('./pages/org/OrgVault'));
+const OrgAnalytics = React.lazy(() => import('./pages/org/OrgAnalytics'));
+const OrgBilling = React.lazy(() => import('./pages/org/OrgBilling'));
 
-function MainLayout() {
-  const [searchOpen, setSearchOpen] = React.useState(false);
-  const desktopSidebarExpanded = useUIStore(state => state.desktopSidebarExpanded);
-  const initSSE = useMarketQuoteStore(s => s.initSSE);
-
-  // Initialize singleton SSE connection once per authenticated session (MKT-01 fix)
-  useEffect(() => {
-    initSSE();
-    return () => useMarketQuoteStore.getState().cleanupSSE();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Initialize system (OS) notifications — registers callback on notification store
-  useSystemNotifications();
+function LazyCookieOverlay() {
+  const { bannerVisible, settingsOpen } = useCookieConsent();
+  if (!bannerVisible && !settingsOpen) return null;
   return (
-    <div className="trading-desk h-dvh w-full overflow-hidden bg-canvas text-primary">
-      <div className="relative h-full w-full flex">
-        {/* Absolute Positioning for the Sidebar */}
-        <Sidebar onSearch={() => setSearchOpen(true)} />
-        <CommandPalette open={searchOpen} setOpen={setSearchOpen} />
-
-        {/* Main Content Area */}
-        <div 
-          className={cn(
-            "flex flex-col flex-1 h-full overflow-hidden transition-[margin] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] w-full",
-            desktopSidebarExpanded ? "lg:ml-[240px]" : "lg:ml-[68px]"
-          )}
-        >
-          {/* Navigation Header */}
-          <Header onSearch={() => setSearchOpen(true)} />
-
-          {/* Scrollable Page Wrapper */}
-          <PageWrapper>
-            <ErrorBoundary>
-              <AsyncStateBoundary>
-                <Suspense fallback={<PageLoadingFallback />}>
-                  <Routes>
-                    <Route path="/" element={<Dashboard />} />
-
-                  <Route path="/trades" element={<Trades />} />
-                  <Route path="/analytics" element={<Analytics />} />
-                  <Route path="/vault" element={<KnowledgeVault />} />
-                  <Route path="/goals" element={<Goals />} />
-                  <Route path="/markets" element={<Markets />} />
-                  <Route path="/journal" element={<Journal />} />
-                  <Route path="/ai-coach" element={<AICoach />} />
-                  <Route path="/strategies" element={<Strategies />} />
-                  <Route path="/settings" element={<Settings />} />
-                  <Route path="/flow" element={<Flow />} />
-                  <Route path="/affiliate" element={<Affiliate />} />
-                  <Route path="/system-health" element={<SystemHealth />} />
-                  <Route path="/admin/*" element={<Navigate to="/app/admin" replace />} />
-                  <Route path="*" element={<Navigate to="/app" replace />} />
-                </Routes>
-              </Suspense>
-              </AsyncStateBoundary>
-            </ErrorBoundary>
-          </PageWrapper>
-        </div>
-      </div>
-    </div>
+    <Suspense fallback={null}>
+      {bannerVisible && <CookieConsent />}
+      {settingsOpen && <CookieSettingsModal />}
+    </Suspense>
   );
 }
 
-function SessionSync() {
-  useAutoSync();
+function SessionBootstrap() {
+  const initialize = useAuthStore(state => state.initialize);
+  useEffect(() => { void initialize(); }, [initialize]);
   return null;
 }
 
@@ -158,10 +116,11 @@ export default function App() {
   }, []);
 
   return (
-    <>
+    <CookieConsentProvider>
     <RouteMetadata />
+    <AnalyticsManager />
     <Suspense fallback={<PageLoadingFallback />}>
-      <SessionSync />
+      <SessionBootstrap />
       <Routes>
         {/* Public SaaS Pages */}
         <Route element={<MarketingLayout />}>
@@ -175,6 +134,7 @@ export default function App() {
           <Route path="/changelog" element={<ChangelogPage />} />
           <Route path="/about" element={<About />} />
           <Route path="/privacy" element={<Privacy />} />
+          <Route path="/cookie-policy" element={<CookiePolicy />} />
           <Route path="/terms" element={<Terms />} />
         </Route>
 
@@ -183,6 +143,10 @@ export default function App() {
         <Route path="/signin" element={<Login />} />
         <Route path="/signup" element={<Signup />} />
         <Route path="/register" element={<Signup />} />
+        <Route path="/org/login" element={<OrgLogin />} />
+        <Route path="/org/signup" element={<OrgSignup />} />
+        <Route path="/force-password" element={<ForcePasswordChange />} />
+        <Route path="/org/force-password" element={<ForcePasswordChange />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
 
@@ -199,6 +163,23 @@ export default function App() {
           </ProtectedRoute>
         } />
         
+        {/* Organization & Teacher Dashboard App */}
+        <Route path="/app/org" element={
+          <ProtectedRoute>
+            <OrgLayout />
+          </ProtectedRoute>
+        }>
+          <Route index element={<OrgOverview />} />
+          <Route path="students" element={<OrgStudents />} />
+          <Route path="students/:studentId" element={<OrgStudentDetail />} />
+          <Route path="batches" element={<OrgBatches />} />
+          <Route path="staff" element={<OrgStaff />} />
+          <Route path="vault" element={<OrgVault />} />
+          <Route path="analytics" element={<OrgAnalytics />} />
+          <Route path="billing" element={<OrgBilling />} />
+          <Route path="*" element={<Navigate to="/app/org" replace />} />
+        </Route>
+
         {/* Admin App */}
         <Route path="/app/admin" element={
           <ProtectedRoute>
@@ -206,6 +187,8 @@ export default function App() {
           </ProtectedRoute>
         }>
           <Route index element={<AdminOverview />} />
+          <Route path="organizations" element={<AdminOrganizations />} />
+          <Route path="organizations/:id" element={<AdminOrgDetail />} />
           <Route path="users" element={<AdminUsers />} />
           <Route path="users/:id" element={<AdminUserDetail />} />
           <Route path="trades" element={<AdminTrades />} />
@@ -224,7 +207,8 @@ export default function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Suspense>
+    <LazyCookieOverlay />
     <Toaster position="bottom-right" richColors expand={false} />
-    </>
+    </CookieConsentProvider>
   );
 }

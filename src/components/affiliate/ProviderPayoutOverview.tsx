@@ -1,30 +1,26 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'framer-motion';
 import {
   Wallet,
-  Calendar,
-  CreditCard,
-  ArrowUpRight,
-  CheckCircle2,
-  Clock,
   Building2,
   Smartphone,
-  ShieldCheck,
   X,
-  FileSpreadsheet,
-  Zap,
-  Users,
+  ArrowUpRight,
+  Clock,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { Card } from '../ui/Card';
+import { cn } from '../../lib/cn';
 import { useAffiliateStore } from '../../stores/affiliateStore';
 
 export default function ProviderPayoutOverview() {
-  const { bankDetails, saveBankDetails, requestPayout, metrics } = useAffiliateStore();
+  const { bankDetails, saveBankDetails, requestPayout, metrics, status } = useAffiliateStore();
   const payoutMethod = bankDetails;
   const displayAvailableBalance = metrics.availableBalance;
-  const configured = bankDetails.type === 'UPI' ? Boolean(bankDetails.upiId) : Boolean(bankDetails.accountNumber && bankDetails.ifsc);
+  const configured =
+    bankDetails.type === 'UPI'
+      ? Boolean(bankDetails.upiId)
+      : Boolean(bankDetails.accountNumber && bankDetails.ifsc);
+
   const [isMethodModalOpen, setIsMethodModalOpen] = useState(false);
   const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
   const [isRequesting, setIsRequesting] = useState(false);
@@ -49,19 +45,34 @@ export default function ProviderPayoutOverview() {
   async function handleSavePayoutMethod(event: React.FormEvent) {
     event.preventDefault();
     if (saving) return;
-    if (!tempHolder.trim() || (selectedType === 'BANK' ? !tempAccount.trim() || !tempIfsc.trim() : !tempUpi.includes('@'))) {
+    if (
+      !tempHolder.trim() ||
+      (selectedType === 'BANK'
+        ? !tempAccount.trim() || !tempIfsc.trim()
+        : !tempUpi.includes('@'))
+    ) {
       toast.error('Complete the payout details before saving.');
       return;
     }
     setSaving(true);
     try {
-      const result = await saveBankDetails({ type: selectedType, accountHolder: tempHolder.trim(),
-        accountNumber: selectedType === 'BANK' ? tempAccount.trim() : '', ifsc: selectedType === 'BANK' ? tempIfsc.trim().toUpperCase() : '',
-        bankName: selectedType === 'BANK' ? 'Bank transfer' : 'UPI', upiId: selectedType === 'UPI' ? tempUpi.trim() : '' });
-      if (!result.success) { toast.error(result.error || 'Could not save payout details.'); return; }
+      const result = await saveBankDetails({
+        type: selectedType,
+        accountHolder: tempHolder.trim(),
+        accountNumber: selectedType === 'BANK' ? tempAccount.trim() : '',
+        ifsc: selectedType === 'BANK' ? tempIfsc.trim().toUpperCase() : '',
+        bankName: selectedType === 'BANK' ? 'Bank transfer' : 'UPI',
+        upiId: selectedType === 'UPI' ? tempUpi.trim() : '',
+      });
+      if (!result.success) {
+        toast.error(result.error || 'Could not save payout details.');
+        return;
+      }
       setIsMethodModalOpen(false);
       toast.success('Payout details saved.');
-    } finally { setSaving(false); }
+    } finally {
+      setSaving(false);
+    }
   }
 
   const handleConfirmEarlyPayout = async () => {
@@ -78,7 +89,7 @@ export default function ProviderPayoutOverview() {
     setIsRequesting(true);
     const res = await requestPayout(amount, bankDetails.type, bankDetails);
     setIsRequesting(false);
-    
+
     if (res.success) {
       setIsWithdrawModalOpen(false);
       setWithdrawAmount('');
@@ -89,272 +100,344 @@ export default function ProviderPayoutOverview() {
   };
 
   return (
-    <Card className="desk-panel space-y-4">
-      <h2 className="text-lg font-semibold">Payouts</h2>
-      <dl className="grid grid-cols-2 gap-4">
-        {[['Total earnings', metrics.totalEarnings], ['Available balance', displayAvailableBalance]].map(([name,value]) =>
-          <div key={name}><dt className="text-sm text-secondary">{name}</dt><dd className="mt-1 text-xl font-semibold tabular-nums">₹{value.toLocaleString('en-IN')}</dd></div>)}
-      </dl>
-      <div className="flex flex-wrap gap-2"><button className="desk-button" onClick={editMethod}>Payout settings</button>
-        <button className="desk-button" disabled={!configured || displayAvailableBalance <= 0} onClick={() => setIsWithdrawModalOpen(true)}>Request payout</button></div>
-      {/* Modal 1: Update Payout Settings (Bank / UPI) */}
-      {typeof document !== 'undefined' && createPortal(
-        <AnimatePresence>
-          {isMethodModalOpen && (
-            <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                className="w-full max-w-md bg-surface-1 border border-border rounded-2xl p-6 shadow-2xl space-y-5 relative"
-              >
-                <div className="flex items-center justify-between pb-3 border-b border-border">
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-xl bg-violet-500/10 border border-violet-500/20 flex items-center justify-center text-violet-400">
-                      <Building2 className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h3 className="text-base font-bold text-primary">Configure Payout Method</h3>
-                      <p className="text-xs text-secondary">Where should we transfer your 20% recurring earnings?</p>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => setIsMethodModalOpen(false)}
-                    className="p-1 rounded-lg hover:bg-surface-2 text-tertiary hover:text-primary transition-colors"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-
-                {/* Tab Selector */}
-                <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-surface-0 border border-border">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedType('BANK')}
-                    className={`flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                      selectedType === 'BANK'
-                        ? 'bg-violet-600 text-white shadow-xs'
-                        : 'text-secondary hover:text-primary'
-                    }`}
-                  >
-                    <Building2 className="w-3.5 h-3.5" />
-                    <span>Bank Account</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedType('UPI')}
-                    className={`flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                      selectedType === 'UPI'
-                        ? 'bg-violet-600 text-white shadow-xs'
-                        : 'text-secondary hover:text-primary'
-                    }`}
-                  >
-                    <Smartphone className="w-3.5 h-3.5" />
-                    <span>UPI</span>
-                  </button>
-                </div>
-
-                {/* Form Content */}
-                <form onSubmit={handleSavePayoutMethod} className="space-y-4">
-                  {selectedType === 'BANK' ? (
-                    <>
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-semibold text-secondary">Account Holder Name</label>
-                        <input
-                          type="text"
-                          value={tempHolder} aria-label="Account holder name"
-                          onChange={(e) => setTempHolder(e.target.value)}
-                          placeholder="e.g. Rahul Sharma"
-                          className="w-full bg-surface-0 border border-border rounded-xl px-3.5 py-2 text-xs text-primary focus:outline-none focus:border-violet-500 font-medium"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-semibold text-secondary">Bank Account Number</label>
-                        <input
-                          type="password"
-                          value={tempAccount} aria-label="Bank account number"
-                          onChange={(e) => setTempAccount(e.target.value)}
-                          placeholder="Enter full account number"
-                          className="w-full bg-surface-0 border border-border rounded-xl px-3.5 py-2 text-xs font-mono text-primary focus:outline-none focus:border-violet-500"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-semibold text-secondary">IFSC Code</label>
-                        <input
-                          type="text"
-                          value={tempIfsc} aria-label="IFSC code"
-                          onChange={(e) => setTempIfsc(e.target.value.toUpperCase())}
-                          placeholder="e.g. HDFC0001842"
-                          className="w-full bg-surface-0 border border-border rounded-xl px-3.5 py-2 text-xs font-mono text-primary uppercase focus:outline-none focus:border-violet-500"
-                        />
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-semibold text-secondary">Account Holder Name</label>
-                        <input
-                          type="text"
-                          value={tempHolder} aria-label="Account holder name"
-                          onChange={(e) => setTempHolder(e.target.value)}
-                          placeholder="e.g. Rahul Sharma"
-                          className="w-full bg-surface-0 border border-border rounded-xl px-3.5 py-2 text-xs text-primary focus:outline-none focus:border-violet-500 font-medium"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-semibold text-secondary">UPI ID / VPA</label>
-                        <input
-                          type="text"
-                          value={tempUpi} aria-label="UPI ID"
-                          onChange={(e) => setTempUpi(e.target.value)}
-                          placeholder="e.g. username@okhdfcbank or 9876543210@paytm"
-                          className="w-full bg-surface-0 border border-border rounded-xl px-3.5 py-2 text-xs font-mono text-primary focus:outline-none focus:border-violet-500"
-                        />
-                        <p className="text-[11px] text-tertiary">Enter the UPI ID where you want to receive payouts.</p>
-                      </div>
-                    </>
-                  )}
-
-                  <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
-                    <button
-                      type="button"
-                      onClick={() => setIsMethodModalOpen(false)}
-                      className="px-4 py-2 rounded-xl text-xs font-semibold text-secondary hover:text-primary bg-surface-2 transition-colors cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit" disabled={saving}
-                      className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-violet-600 hover:bg-violet-500 transition-colors cursor-pointer"
-                    >
-                      Save Details
-                    </button>
-                  </div>
-                </form>
-              </motion.div>
+    <section className="desk-panel flex h-full flex-col justify-between space-y-4">
+      <div className="space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent">
+              <Wallet size={16} aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="text-base font-semibold text-primary">Payouts &amp; balance</h2>
+              <p className="mt-0.5 text-xs text-secondary">
+                Next scheduled cycle: {status.nextPayoutDate}
+              </p>
             </div>
-          )}
-        </AnimatePresence>,
-        document.body
-      )}
+          </div>
 
-      {/* Modal 2: Premium Request Payout Modal */}
-      {typeof document !== 'undefined' && createPortal(
-        <AnimatePresence>
-          {isWithdrawModalOpen && (
-            <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95, y: 20 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95, y: 20 }}
-                className="w-full max-w-md bg-gradient-to-b from-surface-1 to-surface-0 border border-violet-500/20 rounded-[2rem] p-6 shadow-[0_0_80px_-20px_rgba(139,92,246,0.15)] relative overflow-hidden"
-              >
-                {/* Top ambient glow */}
-                <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full h-32 bg-violet-500/10 blur-3xl rounded-full pointer-events-none" />
+          <span className="rounded-full border border-border bg-surface-1 px-2.5 py-0.5 text-[11px] font-medium text-secondary">
+            {configured ? (payoutMethod.type === 'UPI' ? 'UPI ready' : 'Bank ready') : 'Setup needed'}
+          </span>
+        </div>
 
-                <div className="relative">
-                  {/* Header */}
-                  <div className="flex items-center justify-between pb-6">
-                    <div className="flex items-center gap-2">
-                      <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-500/20 to-teal-500/10 border border-emerald-500/20 flex items-center justify-center shadow-inner">
-                        <Zap className="w-5 h-5 text-emerald-400" />
-                      </div>
-                      <div>
-                        <h3 className="text-lg font-bold text-primary tracking-tight">Withdraw Funds</h3>
-                        <p className="text-[11px] text-emerald-400 font-medium">Review your payout request</p>
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => setIsWithdrawModalOpen(false)}
-                      className="w-8 h-8 flex items-center justify-center rounded-full bg-surface-2 hover:bg-surface-3 text-tertiary hover:text-primary transition-colors cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
+        <dl className="grid grid-cols-2 gap-3">
+          <div className="rounded-lg border border-border bg-surface-1 p-3.5">
+            <dt className="text-xs font-medium text-secondary">Total earnings</dt>
+            <dd className="mt-1 text-2xl font-semibold tracking-tight tabular-nums text-primary">
+              ₹{metrics.totalEarnings.toLocaleString('en-IN')}
+            </dd>
+          </div>
+          <div className="rounded-lg border border-border bg-surface-1 p-3.5">
+            <dt className="text-xs font-medium text-secondary">Available balance</dt>
+            <dd className="mt-1 text-2xl font-semibold tracking-tight tabular-nums text-accent">
+              ₹{displayAvailableBalance.toLocaleString('en-IN')}
+            </dd>
+          </div>
+        </dl>
 
-                  {/* Main Input Area (Massive Banking Style) */}
-                  <div className="py-6 flex flex-col items-center justify-center space-y-2">
-                    <span className="text-xs font-semibold text-secondary uppercase tracking-widest">Amount to transfer</span>
-                    <div className="flex items-center justify-center gap-1 w-full relative group">
-                      <span className="text-3xl font-display font-bold text-tertiary group-focus-within:text-primary transition-colors">₹</span>
-                      <input
-                        type="number"
-                        value={withdrawAmount}
-                        onChange={(e) => setWithdrawAmount(e.target.value)}
-                        placeholder="0"
-                        max={displayAvailableBalance}
-                        className="w-auto min-w-[2ch] max-w-full bg-transparent text-5xl sm:text-6xl font-display font-black text-primary text-center focus:outline-none placeholder:text-tertiary/30 caret-violet-500"
-                        style={{ width: `${Math.max(withdrawAmount.length, 1)}ch` }}
-                      />
-                    </div>
-                    <div className="flex items-center gap-2 pt-2">
-                      <span className="text-[11px] text-tertiary font-medium">
-                        Available: <span className="text-primary font-mono">₹{displayAvailableBalance.toLocaleString('en-IN')}</span>
-                      </span>
-                      <button 
-                        onClick={() => setWithdrawAmount(displayAvailableBalance.toString())}
-                        className="px-2 py-0.5 rounded-md bg-violet-500/10 text-violet-400 hover:bg-violet-500/20 text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"
-                      >
-                        Max
-                      </button>
-                    </div>
-                  </div>
+        <div className="flex items-center justify-between rounded-lg border border-border bg-surface-1/60 px-3.5 py-2.5 text-xs">
+          <span className="text-secondary">Destination</span>
+          <span className="font-mono font-medium text-primary">
+            {configured
+              ? payoutMethod.type === 'BANK'
+                ? `${payoutMethod.bankName || 'Bank'} · ••••${payoutMethod.accountNumber.slice(-4)}`
+                : payoutMethod.upiId
+              : 'Not configured'}
+          </span>
+        </div>
+      </div>
 
-                  {/* Destination Details */}
-                  <div className="mt-4 p-4 rounded-2xl bg-surface-1/50 border border-border backdrop-blur-md">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full bg-surface-2 flex items-center justify-center border border-border">
-                          {payoutMethod.type === 'BANK' ? <Building2 className="w-3.5 h-3.5 text-secondary" /> : <Smartphone className="w-3.5 h-3.5 text-secondary" />}
-                        </div>
-                        <div>
-                          <p className="text-xs font-bold text-primary">{payoutMethod.type === 'BANK' ? 'Bank Transfer' : 'UPI Transfer'}</p>
-                          <p className="text-[10px] font-mono text-secondary mt-0.5">{payoutMethod.type === 'BANK' ? `••••${payoutMethod.accountNumber.slice(-4)}` : payoutMethod.upiId}</p>
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-xs font-bold text-emerald-400">Free</p>
-                        <p className="text-[10px] text-tertiary">Processing Fee</p>
-                      </div>
-                    </div>
-                  </div>
+      <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+        <button type="button" className="desk-button" onClick={editMethod}>
+          Payout settings
+        </button>
+        <button
+          type="button"
+          className="desk-primary inline-flex min-h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-semibold disabled:opacity-50"
+          disabled={!configured || displayAvailableBalance <= 0}
+          onClick={() => setIsWithdrawModalOpen(true)}
+        >
+          Request payout
+          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
 
-                  {/* Footer / Actions */}
-                  <div className="pt-6">
-                    <button
-                      onClick={handleConfirmEarlyPayout}
-                      disabled={isRequesting || !withdrawAmount || Number(withdrawAmount) <= 0 || Number(withdrawAmount) > displayAvailableBalance}
-                      className="w-full group relative flex items-center justify-center gap-2 px-6 py-4 rounded-2xl text-sm font-bold text-white overflow-hidden transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      {/* Dynamic animated background */}
-                      <div className="absolute inset-0 bg-gradient-to-r from-emerald-600 to-teal-500 transition-transform group-hover:scale-[1.02]" />
-                      <div className="absolute inset-0 opacity-0 group-hover:opacity-20 bg-[url('https://grainy-gradients.vercel.app/noise.svg')] transition-opacity" />
-                      
-                      <span className="relative z-10 flex items-center gap-2">
-                        {isRequesting ? (
-                          <>
-                            <Clock className="w-4 h-4 animate-spin" />
-                            Processing Transfer...
-                          </>
-                        ) : (
-                          <>
-                            Request Transfer
-                            <ArrowUpRight className="w-4 h-4 text-emerald-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-                          </>
-                        )}
-                      </span>
-                    </button>
-                    <p className="text-[10px] text-tertiary text-center mt-4">
-                      You can track the status of this request in payout history.
+      {/* Modal 1: Configure Payout Method */}
+      {typeof document !== 'undefined' &&
+        isMethodModalOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="payout-method-title"
+          >
+            <div className="w-full max-w-md space-y-5 rounded-xl border border-border bg-surface p-6 shadow-floating">
+              <div className="flex items-center justify-between border-b border-border pb-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="grid size-8 place-items-center rounded-lg bg-accent/10 text-accent">
+                    <Building2 className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h3 id="payout-method-title" className="text-base font-semibold text-primary">
+                      Configure payout method
+                    </h3>
+                    <p className="text-xs text-secondary">
+                      Where should we transfer your 20% recurring earnings?
                     </p>
                   </div>
                 </div>
-              </motion.div>
+                <button
+                  type="button"
+                  onClick={() => setIsMethodModalOpen(false)}
+                  aria-label="Close modal"
+                  className="rounded-lg p-1.5 text-tertiary transition-colors hover:bg-surface-1 hover:text-primary"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-surface-1 p-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedType('BANK')}
+                  className={cn(
+                    'flex items-center justify-center gap-2 rounded-md py-2 text-xs font-semibold transition-colors',
+                    selectedType === 'BANK'
+                      ? 'bg-surface text-primary shadow-xs'
+                      : 'text-secondary hover:text-primary',
+                  )}
+                >
+                  <Building2 className="h-3.5 w-3.5" />
+                  <span>Bank Account</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedType('UPI')}
+                  className={cn(
+                    'flex items-center justify-center gap-2 rounded-md py-2 text-xs font-semibold transition-colors',
+                    selectedType === 'UPI'
+                      ? 'bg-surface text-primary shadow-xs'
+                      : 'text-secondary hover:text-primary',
+                  )}
+                >
+                  <Smartphone className="h-3.5 w-3.5" />
+                  <span>UPI</span>
+                </button>
+              </div>
+
+              <form onSubmit={handleSavePayoutMethod} className="space-y-4">
+                {selectedType === 'BANK' ? (
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-secondary">Account Holder Name</label>
+                      <input
+                        type="text"
+                        value={tempHolder}
+                        aria-label="Account holder name"
+                        onChange={(e) => setTempHolder(e.target.value)}
+                        placeholder="e.g. Rahul Sharma"
+                        className="w-full rounded-lg border border-border bg-surface-1 px-3.5 py-2 text-xs font-medium text-primary"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-secondary">Bank Account Number</label>
+                      <input
+                        type="password"
+                        value={tempAccount}
+                        aria-label="Bank account number"
+                        onChange={(e) => setTempAccount(e.target.value)}
+                        placeholder="Enter full account number"
+                        className="w-full rounded-lg border border-border bg-surface-1 px-3.5 py-2 font-mono text-xs text-primary"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-secondary">IFSC Code</label>
+                      <input
+                        type="text"
+                        value={tempIfsc}
+                        aria-label="IFSC code"
+                        onChange={(e) => setTempIfsc(e.target.value.toUpperCase())}
+                        placeholder="e.g. HDFC0001842"
+                        className="w-full rounded-lg border border-border bg-surface-1 px-3.5 py-2 font-mono text-xs uppercase text-primary"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-secondary">Account Holder Name</label>
+                      <input
+                        type="text"
+                        value={tempHolder}
+                        aria-label="Account holder name"
+                        onChange={(e) => setTempHolder(e.target.value)}
+                        placeholder="e.g. Rahul Sharma"
+                        className="w-full rounded-lg border border-border bg-surface-1 px-3.5 py-2 text-xs font-medium text-primary"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-secondary">UPI ID / VPA</label>
+                      <input
+                        type="text"
+                        value={tempUpi}
+                        aria-label="UPI ID"
+                        onChange={(e) => setTempUpi(e.target.value)}
+                        placeholder="e.g. username@okhdfcbank"
+                        className="w-full rounded-lg border border-border bg-surface-1 px-3.5 py-2 font-mono text-xs text-primary"
+                      />
+                      <p className="text-[11px] text-tertiary">
+                        Enter the UPI ID where you want to receive payouts.
+                      </p>
+                    </div>
+                  </>
+                )}
+
+                <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setIsMethodModalOpen(false)}
+                    className="desk-button text-xs"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="desk-primary rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-50"
+                  >
+                    {saving ? 'Saving…' : 'Save details'}
+                  </button>
+                </div>
+              </form>
             </div>
-          )}
-        </AnimatePresence>,
-        document.body
-      )}
-    </Card>
+          </div>,
+          document.body,
+        )}
+
+      {/* Modal 2: Request Payout */}
+      {typeof document !== 'undefined' &&
+        isWithdrawModalOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="withdraw-funds-title"
+          >
+            <div className="w-full max-w-md space-y-5 rounded-xl border border-border bg-surface p-6 shadow-floating">
+              <div className="flex items-center justify-between border-b border-border pb-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="grid size-8 place-items-center rounded-lg bg-accent/10 text-accent">
+                    <Wallet className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h3 id="withdraw-funds-title" className="text-base font-semibold text-primary">
+                      Request payout
+                    </h3>
+                    <p className="text-xs text-secondary">Review and submit your withdrawal</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsWithdrawModalOpen(false)}
+                  aria-label="Close modal"
+                  className="rounded-lg p-1.5 text-tertiary transition-colors hover:bg-surface-1 hover:text-primary"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3 rounded-lg border border-border bg-surface-1 p-4 text-center">
+                <label htmlFor="withdraw-amount-input" className="block text-xs font-medium text-secondary">
+                  Amount to transfer (INR)
+                </label>
+                <div className="flex items-center justify-center gap-1">
+                  <span className="text-2xl font-semibold text-tertiary">₹</span>
+                  <input
+                    id="withdraw-amount-input"
+                    type="number"
+                    value={withdrawAmount}
+                    onChange={(e) => setWithdrawAmount(e.target.value)}
+                    placeholder="0"
+                    max={displayAvailableBalance}
+                    className="w-40 rounded-lg border border-border bg-surface px-3 py-1.5 text-center text-2xl font-semibold tabular-nums text-primary"
+                  />
+                </div>
+                <div className="flex items-center justify-center gap-2 text-xs text-secondary">
+                  <span>
+                    Available:{' '}
+                    <strong className="tabular-nums text-primary">
+                      ₹{displayAvailableBalance.toLocaleString('en-IN')}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setWithdrawAmount(displayAvailableBalance.toString())}
+                    className="desk-link text-xs"
+                  >
+                    Use max
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border border-border bg-surface-1/60 p-3.5 text-xs">
+                <div className="flex items-center gap-2.5">
+                  {payoutMethod.type === 'BANK' ? (
+                    <Building2 className="h-4 w-4 text-secondary" />
+                  ) : (
+                    <Smartphone className="h-4 w-4 text-secondary" />
+                  )}
+                  <div>
+                    <p className="font-semibold text-primary">
+                      {payoutMethod.type === 'BANK' ? 'Bank Transfer' : 'UPI Transfer'}
+                    </p>
+                    <p className="font-mono text-[11px] text-secondary">
+                      {payoutMethod.type === 'BANK'
+                        ? `••••${payoutMethod.accountNumber.slice(-4)}`
+                        : payoutMethod.upiId}
+                    </p>
+                  </div>
+                </div>
+                <span className="font-semibold text-accent">No fee</span>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
+                <button
+                  type="button"
+                  onClick={() => setIsWithdrawModalOpen(false)}
+                  className="desk-button text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmEarlyPayout}
+                  disabled={
+                    isRequesting ||
+                    !withdrawAmount ||
+                    Number(withdrawAmount) <= 0 ||
+                    Number(withdrawAmount) > displayAvailableBalance
+                  }
+                  className="desk-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-50"
+                >
+                  {isRequesting ? (
+                    <>
+                      <Clock className="h-3.5 w-3.5 animate-spin" />
+                      <span>Submitting…</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Confirm payout</span>
+                      <ArrowUpRight className="h-3.5 w-3.5" />
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </section>
   );
 }

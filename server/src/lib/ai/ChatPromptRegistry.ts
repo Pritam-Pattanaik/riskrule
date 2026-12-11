@@ -76,9 +76,10 @@ Goals: ${ctx.userProfile.goalsSerialized}`);
 
     sections.push(`=== VERIFIED PERFORMANCE DATA ===
 Use these numbers exactly. Do not recalculate or estimate.
+The sample dates and strategy results apply to the current workspace. Report rule violations only when recorded.
 ${ctx.tradeContext.statsSerialized}
 
-Recent trades (newest first):
+Recent closed trades (newest first):
 ${ctx.tradeContext.recentTradesSerialized}`);
 
     sections.push(`=== BEHAVIORAL INTELLIGENCE ===

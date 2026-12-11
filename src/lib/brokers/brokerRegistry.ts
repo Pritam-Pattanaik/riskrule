@@ -9,7 +9,7 @@ export const BROKER_REGISTRY: BrokerProviderDefinition[] = [
     themeColor: '#FF5722',
     region: 'INDIA',
     authModel: 'API_KEY_SECRET',
-    syncStatus: 'ACTIVE',
+    syncStatus: 'COMING_SOON',
     marketSegments: ['NSE', 'BSE', 'F&O', 'MCX'],
     authDescription: 'Zerodha uses an OAuth-like redirect flow. You provide your API Key and Secret, then log in on Zerodha\'s website to generate a request token, which is exchanged for a daily access token.',
     setupTimeEstimate: '~3 minutes',
@@ -118,7 +118,7 @@ export const BROKER_REGISTRY: BrokerProviderDefinition[] = [
       },
       {
         title: 'Copy & Paste',
-        description: 'Copy the long JWT token string and return to RiskRules. This token expires daily at midnight. You will need to click "Renew" in RiskRules each trading day.'
+        description: 'Copy the access token and return to RiskRule. If the token expires, renew it in Dhan and update the connection in Settings.'
       }
     ],
     tokenLifecycle: {
@@ -194,7 +194,7 @@ export const BROKER_REGISTRY: BrokerProviderDefinition[] = [
       },
       {
         title: 'Prepare MPIN',
-        description: 'Remember the 4-digit numeric MPIN you use to log into the Angel One mobile app. By providing the TOTP Secret and MPIN, RiskRules will automatically generate the 6-digit codes in the background to keep your session alive daily. You will never need to manually log in again.'
+        description: 'Have your Angel One MPIN and TOTP setup key ready. RiskRule uses them to sign in for trade imports.'
       }
     ],
     tokenLifecycle: {

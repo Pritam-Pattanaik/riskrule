@@ -16,6 +16,27 @@ const YF_CHART_URL = `${YF_BASE}/v8/finance/chart`;
 const REQUEST_TIMEOUT_MS = 8_000;
 const MAX_RETRIES = 2;
 const BACKOFF_BASE_MS = 5000;
+const RATE_LIMIT_COOLDOWN_MS = 3 * 60_000;
+const RATE_LIMIT_LOG_COOLDOWN_MS = 5 * 60_000;
+
+class YahooRateLimitError extends Error {
+  constructor() {
+    super('HTTP 429: Too Many Requests');
+    this.name = 'YahooRateLimitError';
+  }
+}
+
+let rateLimitedUntil = 0;
+let lastRateLimitLogAt = 0;
+
+function markRateLimited(): void {
+  const now = Date.now();
+  rateLimitedUntil = Math.max(rateLimitedUntil, now + RATE_LIMIT_COOLDOWN_MS);
+  if (now - lastRateLimitLogAt >= RATE_LIMIT_LOG_COOLDOWN_MS) {
+    lastRateLimitLogAt = now;
+    logger.warn('[Yahoo] Rate limited (429) — cooling down 3m while stale cache serves UI.');
+  }
+}
 
 // Exponential recovery backoff: 3 fails=5m, 4=10m, 5=20m, 6+=60m
 // This prevents immediately re-triggering Yahoo IP bans after recovery
@@ -67,18 +88,18 @@ async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Respons
 }
 
 async function fetchWithRetry(url: string, retries = MAX_RETRIES): Promise<any> {
+  if (Date.now() < rateLimitedUntil) {
+    throw new YahooRateLimitError();
+  }
+
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       const res = await fetchWithTimeout(url, REQUEST_TIMEOUT_MS);
 
       if (!res.ok) {
         if (res.status === 429) {
-          const delay = BACKOFF_BASE_MS * Math.pow(2, attempt);
-          logger.warn(`[Yahoo] ⚠ Rate limited (429) on attempt ${attempt + 1} — backing off ${delay}ms. Stale cache will serve UI if all retries fail.`);
-          if (attempt < retries) {
-            await new Promise(r => setTimeout(r, delay));
-            continue;
-          }
+          markRateLimited();
+          throw new YahooRateLimitError();
         }
         throw new Error(`HTTP ${res.status}: ${res.statusText}`);
       }
@@ -86,7 +107,7 @@ async function fetchWithRetry(url: string, retries = MAX_RETRIES): Promise<any> 
       const json = await res.json();
       return json;
     } catch (err: any) {
-      if (attempt === retries) throw err;
+      if (err instanceof YahooRateLimitError || attempt === retries) throw err;
       const delay = BACKOFF_BASE_MS * Math.pow(2, attempt);
       logger.warn(`[Yahoo] Attempt ${attempt + 1} failed: ${err.message}. Retrying in ${delay}ms`);
       await new Promise(r => setTimeout(r, delay));
@@ -272,6 +293,7 @@ export class YahooFinanceProvider implements IMarketProvider {
   private lastSuccessAt: number | null = null;
 
   isHealthy(): boolean {
+    if (Date.now() < rateLimitedUntil) return false;
     if (this.failCount < 3) return true;
     if (!this.lastFailAt) return true;
     // Exponential backoff: recover only after the computed delay
@@ -294,7 +316,6 @@ export class YahooFinanceProvider implements IMarketProvider {
 
   async fetchQuotes(symbols: SymbolDefinition[]): Promise<MarketQuote[]> {
     if (!this.isHealthy()) {
-      logger.warn('[Yahoo] Provider unhealthy — skipping quote fetch');
       return [];
     }
 
@@ -302,6 +323,7 @@ export class YahooFinanceProvider implements IMarketProvider {
       // Chunk symbols into groups of 10 to avoid URI too long
       const CHUNK_SIZE = 10;
       const quotes: MarketQuote[] = [];
+      let hitRateLimit = false;
       
       for (let i = 0; i < symbols.length; i += CHUNK_SIZE) {
         const chunk = symbols.slice(i, i + CHUNK_SIZE);
@@ -333,8 +355,17 @@ export class YahooFinanceProvider implements IMarketProvider {
             await new Promise(resolve => setTimeout(resolve, 500));
           }
         } catch (err: any) {
+          if (err instanceof YahooRateLimitError) {
+            hitRateLimit = true;
+            break;
+          }
           logger.warn(`[Yahoo] Failed to fetch chunk ${symbolNames}: ${err.message}`);
         }
+      }
+
+      if (hitRateLimit && quotes.length < 3) {
+        this.recordFailure();
+        return [];
       }
 
       // Accept partial results — at least 3 symbols must succeed
@@ -348,14 +379,15 @@ export class YahooFinanceProvider implements IMarketProvider {
 
     } catch (err: any) {
       this.recordFailure();
-      logger.error(`[Yahoo] fetchQuotes failed (fail #${this.failCount}): ${err.message}`);
+      if (!(err instanceof YahooRateLimitError)) {
+        logger.error(`[Yahoo] fetchQuotes failed (fail #${this.failCount}): ${err.message}`);
+      }
       return [];
     }
   }
 
   async fetchChart(symbol: string, interval: string, range: string): Promise<ChartCandle[]> {
     if (!this.isHealthy()) {
-      logger.warn('[Yahoo] Provider unhealthy — skipping chart fetch');
       return [];
     }
 
@@ -374,7 +406,9 @@ export class YahooFinanceProvider implements IMarketProvider {
 
     } catch (err: any) {
       this.recordFailure();
-      logger.error(`[Yahoo] fetchChart(${symbol}) failed: ${err.message}`);
+      if (!(err instanceof YahooRateLimitError)) {
+        logger.error(`[Yahoo] fetchChart(${symbol}) failed: ${err.message}`);
+      }
       return [];
     }
   }

@@ -10,9 +10,41 @@ interface SlashCommand {
   label: string;
   description: string;
   message: string;
+  aliases?: string[];
+  insertDraft?: boolean;
 }
 
 const SLASH_COMMANDS: SlashCommand[] = [
+  {
+    command: '/review-trades',
+    label: 'Review my trades',
+    description: 'Review performance and rule adherence.',
+    message: 'Review my recent closed trades. State the date range and number of trades covered, summarize recorded results and rule adherence, and give me one habit to improve. If there are no closed trades, tell me how to start with the trade journal.',
+    aliases: ['/ovralmy trade', '/overallmytrade'],
+    insertDraft: true,
+  },
+  {
+    command: '/plan-trade',
+    label: 'Plan my next trade',
+    description: 'Turn your rules into a pre-trade checklist.',
+    message: 'Help me plan my next trade. Build a checklist from my saved rules for setup criteria, invalidation, position sizing and daily risk. Ask what market and setup I am considering if that is missing. Flag missing inputs and keep it educational and independent of any buy or sell recommendation.',
+    aliases: ['/plannext trade', '/plannexttrade'],
+    insertDraft: true,
+  },
+  {
+    command: '/review-last-trade',
+    label: 'Review my last trade',
+    description: 'Debrief your latest closed trade.',
+    message: 'Debrief my latest closed trade. Identify it by symbol and date, review the recorded execution and rule adherence, and suggest one lesson for next time. Point out any execution details that are missing.',
+    insertDraft: true,
+  },
+  {
+    command: '/compare-setups',
+    label: 'Compare my setups',
+    description: 'Compare recorded strategies by their results.',
+    message: 'Compare my recorded trading setups using the strategy results in my recent closed trades. Include sample sizes and net P&L, flag small samples, and suggest what I should track next. If the records lack strategy assignments, explain how tagging trades would help.',
+    insertDraft: true,
+  },
   { command: '/short',    label: 'Make it shorter',   description: 'Summarize the last response in 2 sentences',      message: 'Give me a 2-sentence summary of your last response.' },
   { command: '/detail',   label: 'Explain more',       description: 'Give a full detailed breakdown',                   message: 'Now give me the full detailed breakdown and analysis.' },
   { command: '/plan',     label: 'Pre-market plan',    description: 'Build my game plan for today',                     message: 'Build my pre-market game plan for today — bias, levels, risk limits, and A+ setups.' },
@@ -22,6 +54,12 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { command: '/perf',     label: 'Performance report', description: 'Full performance statistics',                      message: 'Give me a full performance report — expectancy, profit factor, win rate, and best setups.' },
   { command: '/rules',    label: 'Rules check',        description: 'Which rules am I breaking?',                       message: 'Which of my trading rules have I been breaking most often? Give specific examples.' },
 ];
+
+const normalizeCommand = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+function commandNames(command: SlashCommand): string[] {
+  return [command.command, ...(command.aliases ?? [])].map(normalizeCommand);
+}
 
 // Time-aware rotating placeholders
 function getSmartPlaceholder(): string {
@@ -47,7 +85,6 @@ interface Props {
 export default function SmartInput({ onSubmit, onStop, isTyping, hasMessages, disabled, onMicToggle, isListening, isQuotaExhausted }: Props) {
   const [input, setInput] = useState('');
   const [slashOpen, setSlashOpen] = useState(false);
-  const [slashFilter, setSlashFilter] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const slashRef = useRef<HTMLDivElement>(null);
@@ -63,51 +100,61 @@ export default function SmartInput({ onSubmit, onStop, isTyping, hasMessages, di
     }
   }, [input]);
 
-  // Detect slash commands
-  useEffect(() => {
-    if (input.startsWith('/')) {
-      const filter = input.slice(1).toLowerCase();
-      setSlashFilter(filter);
-      setSlashOpen(true);
-      setSelectedIndex(0);
-    } else {
-      setSlashOpen(false);
-      setSlashFilter('');
-    }
-  }, [input]);
-
-  const filteredCommands = SLASH_COMMANDS.filter(
-    c => c.command.slice(1).includes(slashFilter) || c.label.toLowerCase().includes(slashFilter)
+  const slashFilter = input.startsWith('/') ? normalizeCommand(input) : '';
+  const matchingCommands = SLASH_COMMANDS.filter(
+    command => commandNames(command).some(name => name.includes(slashFilter)) ||
+      normalizeCommand(command.label).includes(slashFilter)
   );
+  const exactCommand = matchingCommands.find(command => commandNames(command).includes(slashFilter));
+  const filteredCommands = exactCommand
+    ? [exactCommand, ...matchingCommands.filter(command => command !== exactCommand)]
+    : matchingCommands;
+  const showCommands = slashOpen && filteredCommands.length > 0 && !isTyping && !disabled;
+  const activeCommand = filteredCommands[selectedIndex];
+
+  useEffect(() => {
+    if (showCommands) {
+      slashRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [showCommands, selectedIndex]);
+
+  const applySlashCommand = (cmd: SlashCommand) => {
+    if (isTyping || disabled) return;
+    setSlashOpen(false);
+    setInput(cmd.insertDraft ? cmd.message : '');
+    textareaRef.current?.focus();
+    if (!cmd.insertDraft) onSubmit(cmd.message);
+  };
 
   const handleSubmit = () => {
     const trimmed = input.trim();
     if (!trimmed || isTyping || disabled) return;
+    if (trimmed.startsWith('/')) {
+      const command = SLASH_COMMANDS.find(item => commandNames(item).includes(normalizeCommand(trimmed)));
+      if (command) {
+        applySlashCommand(command);
+        return;
+      }
+    }
     onSubmit(trimmed);
     setInput('');
     setSlashOpen(false);
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
   };
 
-  const applySlashCommand = (cmd: SlashCommand) => {
-    setInput('');
-    setSlashOpen(false);
-    // Small delay so UI updates before sending
-    setTimeout(() => onSubmit(cmd.message), 50);
-  };
-
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (slashOpen && filteredCommands.length > 0) {
+    if (e.nativeEvent.isComposing) return;
+    if (showCommands) {
       if (e.key === 'ArrowDown') { e.preventDefault(); setSelectedIndex(i => Math.min(i + 1, filteredCommands.length - 1)); return; }
       if (e.key === 'ArrowUp')   { e.preventDefault(); setSelectedIndex(i => Math.max(i - 1, 0)); return; }
-      if (e.key === 'Tab' || (e.key === 'Enter' && slashOpen)) {
+      if ((e.key === 'Tab' || e.key === 'Enter') && !e.shiftKey && activeCommand) {
         e.preventDefault();
-        applySlashCommand(filteredCommands[selectedIndex]);
+        applySlashCommand(activeCommand);
         return;
       }
-      if (e.key === 'Escape') { setSlashOpen(false); return; }
+      if (e.key === 'Escape') { e.preventDefault(); setSlashOpen(false); return; }
     }
-    if (e.key === 'Enter' && !e.shiftKey && !slashOpen) {
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
     }
@@ -120,18 +167,21 @@ export default function SmartInput({ onSubmit, onStop, isTyping, hasMessages, di
   return (
     <div className="relative w-full">
       {/* Slash command popover */}
-      {slashOpen && filteredCommands.length > 0 && (
+      {showCommands && (
         <div
           ref={slashRef}
           className="absolute bottom-full left-0 right-0 mb-2 bg-surface-0 border border-border rounded-xl shadow-2xl overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-150 z-50"
         >
           <div className="px-3 py-2 border-b border-border/50">
-            <span className="text-[10px] font-bold text-tertiary uppercase tracking-widest">Commands</span>
+            <span className="text-xs font-medium text-secondary">Commands</span>
           </div>
           <div className="max-h-52 overflow-y-auto p-1">
             {filteredCommands.map((cmd, i) => (
               <button
                 key={cmd.command}
+                type="button"
+                aria-current={i === selectedIndex ? 'true' : undefined}
+                onFocus={() => setSelectedIndex(i)}
                 onClick={() => applySlashCommand(cmd)}
                 className={cn(
                   "w-full flex items-center gap-3 px-3 py-2 rounded-lg text-left transition-colors",
@@ -143,7 +193,7 @@ export default function SmartInput({ onSubmit, onStop, isTyping, hasMessages, di
                 </code>
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-semibold text-primary">{cmd.label}</div>
-                  <div className="text-[10px] text-tertiary truncate">{cmd.description}</div>
+                  <div className="text-xs text-secondary">{cmd.description}</div>
                 </div>
               </button>
             ))}
@@ -162,7 +212,12 @@ export default function SmartInput({ onSubmit, onStop, isTyping, hasMessages, di
         <textarea
           ref={textareaRef}
           value={input}
-          onChange={e => setInput(e.target.value)}
+          onChange={e => {
+            const value = e.target.value;
+            setInput(value);
+            setSlashOpen(value.startsWith('/'));
+            setSelectedIndex(0);
+          }}
           onKeyDown={handleKeyDown}
           aria-label="Message Lunar AI" placeholder={placeholder}
           disabled={disabled}
@@ -205,10 +260,24 @@ export default function SmartInput({ onSubmit, onStop, isTyping, hasMessages, di
               <kbd className="px-1 py-0.5 bg-surface-1 border border-border rounded text-[9px] font-mono">Shift+Enter</kbd>
               <span>newline</span>
             </span>
-            <span className="hidden md:flex items-center gap-1">
+            <button
+              type="button"
+              aria-expanded={showCommands}
+              aria-label="Lunar commands"
+              disabled={isTyping || disabled}
+              onClick={() => {
+                setSelectedIndex(0);
+                setSlashOpen(!showCommands);
+                if (!showCommands) {
+                  if (!input.trim()) setInput('/');
+                  textareaRef.current?.focus();
+                }
+              }}
+              className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-secondary hover:bg-surface-1 focus-visible:outline-accent disabled:opacity-50"
+            >
               <kbd className="px-1 py-0.5 bg-surface-1 border border-border rounded text-[9px] font-mono">/</kbd>
-              <span>commands</span>
-            </span>
+              <span>Commands</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-1.5">

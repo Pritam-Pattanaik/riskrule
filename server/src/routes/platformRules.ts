@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import { prisma } from '../db';
 import { authenticate, requireRoles, AuthRequest } from '../middleware/auth';
+import { invalidatePlatformRulesCache, platformRulesCache } from '../lib/runtimeCache';
 
 const router = Router();
 
@@ -645,6 +646,11 @@ const DEFAULT_PLATFORM_RULES = [
 // GET /api/platform-rules - Public / Authenticated route to get all platform rules from DB
 router.get('/', async (_req, res: Response): Promise<any> => {
   try {
+    const cached = platformRulesCache.get('all');
+    if (cached) {
+      return res.json(cached);
+    }
+
     let rules = await prisma.platformRule.findMany({
       orderBy: { createdAt: 'asc' },
     });
@@ -659,6 +665,7 @@ router.get('/', async (_req, res: Response): Promise<any> => {
       });
     }
 
+    platformRulesCache.set('all', rules);
     res.json(rules);
   } catch (err: any) {
     // If DB fails, fallback gracefully to in-memory defaults
@@ -686,6 +693,7 @@ router.post('/', authenticate, requireRoles(['ADMIN', 'SUPER_ADMIN']), async (re
       },
     });
 
+    invalidatePlatformRulesCache();
     res.status(201).json(created);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -712,6 +720,7 @@ router.patch('/:id', authenticate, requireRoles(['ADMIN', 'SUPER_ADMIN']), async
       },
     });
 
+    invalidatePlatformRulesCache();
     res.json(updated);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -725,6 +734,7 @@ router.delete('/:id', authenticate, requireRoles(['ADMIN', 'SUPER_ADMIN']), asyn
     await prisma.platformRule.delete({
       where: { id },
     });
+    invalidatePlatformRulesCache();
     res.json({ success: true, message: 'Platform rule deleted successfully' });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -741,6 +751,7 @@ router.post('/reset', authenticate, requireRoles(['ADMIN', 'SUPER_ADMIN']), asyn
     const rules = await prisma.platformRule.findMany({
       orderBy: { createdAt: 'asc' },
     });
+    invalidatePlatformRulesCache();
     res.json({ success: true, count: rules.length, rules });
   } catch (err: any) {
     res.status(500).json({ error: err.message });

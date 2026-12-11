@@ -12,12 +12,12 @@ const brokers = [
 ];
 
 /** Supported brokers. Only brokers with a working import are listed. */
-export default function TrustTicker() {
+export default function TrustTicker({ centered = false }: { centered?: boolean }) {
   return (
     <section className="border-y border-primary/10 bg-surface" aria-label="Supported broker integrations">
-      <div className={cn(container, 'flex flex-col gap-5 py-6 sm:flex-row sm:items-center sm:justify-between sm:gap-10')}>
-        <p className="shrink-0 text-[14px] font-medium text-secondary">Imports your trades from</p>
-        <ul className="flex flex-wrap items-center gap-x-10 gap-y-4">
+      <div className={cn(container, 'flex flex-col gap-4 py-6 sm:flex-row sm:items-center sm:gap-8', centered ? 'items-center text-center sm:justify-center' : 'sm:justify-between')}>
+        <p className="shrink-0 text-sm font-medium text-secondary">Import fills from</p>
+        <ul className={cn('flex flex-wrap items-center gap-x-6 gap-y-3', centered && 'justify-center')}>
           {brokers.map(b => (
             <li key={b.name} className="flex items-center gap-2.5">
               <img src={b.logo} alt="" className="h-7 w-auto max-w-[44px] rounded-md object-contain" loading="lazy" />

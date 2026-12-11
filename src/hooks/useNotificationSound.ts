@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useNotificationStore } from '../stores/notificationStore';
 
 /**
@@ -9,7 +9,7 @@ export function useNotificationSound() {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const hasUserGestureRef = useRef(false);
 
-  const getAudioContext = (): AudioContext | null => {
+  const getAudioContext = useCallback((): AudioContext | null => {
     if (typeof window === 'undefined') return null;
     if (!hasUserGestureRef.current) return null; // Don't create before user gesture
 
@@ -23,7 +23,7 @@ export function useNotificationSound() {
       audioCtxRef.current.resume().catch(() => {});
     }
     return audioCtxRef.current;
-  };
+  }, []);
 
   useEffect(() => {
     // Prime the AudioContext on user interaction to satisfy browser autoplay policies
@@ -48,10 +48,12 @@ export function useNotificationSound() {
       window.removeEventListener('click', handleUserGesture);
       window.removeEventListener('keydown', handleUserGesture);
       window.removeEventListener('pointerdown', handleUserGesture);
+      void audioCtxRef.current?.close().catch(() => {});
+      audioCtxRef.current = null;
     };
   }, []);
 
-  const playSound = (type: 'Critical' | 'Warning' | 'Success' | 'Information') => {
+  const playSound = useCallback((type: 'Critical' | 'Warning' | 'Success' | 'Information') => {
     const { soundEnabled, soundVolume } = useNotificationStore.getState();
     if (!soundEnabled || soundVolume <= 0) return;
 
@@ -171,7 +173,7 @@ export function useNotificationSound() {
         break;
       }
     }
-  };
+  }, [getAudioContext]);
 
   return { playSound };
 }

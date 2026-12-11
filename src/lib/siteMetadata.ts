@@ -1,10 +1,11 @@
-const siteUrl = 'https://riskrule.app';
+const siteUrl = 'https://www.riskrule.in';
 const previewImage = `${siteUrl}/og-image.png`;
+const previewImageAlt = 'RiskRule — Trading Journal, Rule Tracker & Lunar AI Coach';
 
 export const publicPages = {
   '/': {
-    title: 'RiskRule | Real-Time Trading Psychology & Discipline Coach',
-    description: 'Master your trading psychology in real time. RiskRule tracks your behavior, emotions, and discipline live—coaching you before one bad habit ruins your day.',
+    title: 'Trading Journal for Active Traders | RiskRule',
+    description: 'Import trades or log them by hand, see net P&L after charges, and review setups and risk limits. Start a free RiskRule trading journal.',
   },
   '/workspace': {
     title: 'Trading Journal Workspace | RiskRule',
@@ -42,6 +43,10 @@ export const publicPages = {
     title: 'Privacy Policy | RiskRule',
     description: 'Read how RiskRule handles personal information, account data, and trading records.',
   },
+  '/cookie-policy': {
+    title: 'Cookie Policy | RiskRule',
+    description: 'Learn how RiskRule uses essential cookies, optional Google Analytics 4, and how to manage or withdraw your consent.',
+  },
   '/terms': {
     title: 'Terms of Service | RiskRule',
     description: 'Read the terms that apply to RiskRule accounts and use of the trading journal.',
@@ -52,29 +57,48 @@ export function normalizePagePath(pathname: string) {
   return pathname.replace(/\/+$/, '') || '/';
 }
 
+function buildSocialMeta(title: string, description: string, url?: string) {
+  return {
+    description,
+    'og:type': 'website',
+    'og:site_name': 'RiskRule',
+    'og:title': title,
+    'og:description': description,
+    ...(url ? { 'og:url': url } : {}),
+    'og:image': previewImage,
+    'og:image:secure_url': previewImage,
+    'og:image:type': 'image/png',
+    'og:image:width': '1200',
+    'og:image:height': '630',
+    'og:image:alt': previewImageAlt,
+    'twitter:card': 'summary_large_image',
+    'twitter:title': title,
+    'twitter:description': description,
+    'twitter:image': previewImage,
+    'twitter:image:alt': previewImageAlt,
+  };
+}
+
 export function getPageMetadata(pathname: string) {
   const path = normalizePagePath(pathname);
   const page = Object.hasOwn(publicPages, path) ? publicPages[path as keyof typeof publicPages] : undefined;
-  if (!page) return { title: 'RiskRule', meta: { robots: 'noindex' } };
+  if (!page) {
+    const fallback = publicPages['/'];
+    return {
+      title: 'RiskRule',
+      meta: {
+        robots: 'noindex',
+        ...buildSocialMeta(fallback.title, fallback.description),
+      },
+    };
+  }
 
   const { title, description } = page;
   const canonical = `${siteUrl}${path}`;
   return {
     title,
     canonical,
-    meta: {
-      description,
-      'og:type': 'website',
-      'og:site_name': 'RiskRule',
-      'og:title': title,
-      'og:description': description,
-      'og:url': canonical,
-      'og:image': previewImage,
-      'twitter:card': 'summary_large_image',
-      'twitter:title': title,
-      'twitter:description': description,
-      'twitter:image': previewImage,
-    },
+    meta: buildSocialMeta(title, description, canonical),
     structuredData: path === '/' ? {
       '@context': 'https://schema.org',
       '@type': 'WebSite',

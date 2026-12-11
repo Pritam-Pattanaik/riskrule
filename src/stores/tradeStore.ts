@@ -62,6 +62,13 @@ interface TradeState {
   clearAll: () => void;
 }
 
+function activeTradeScope() {
+  const { user, organization } = useAuthStore.getState();
+  return user ? `${user.id}:${organization?.id ?? ''}` : null;
+}
+
+let pendingTradesFetch: { owner: string; promise: Promise<void> } | null = null;
+
 export const useTradeStore = create<TradeState>((set) => ({
   trades: [],
   loadedFor: null,
@@ -72,27 +79,42 @@ export const useTradeStore = create<TradeState>((set) => ({
   fetchTrades: async () => {
     const owner = useAuthStore.getState().user?.id;
     if (!owner) return;
-    set(state => ({
-      loading: true, error: null,
-      ...(state.loadedFor === owner ? {} : { trades: [], dailySummaries: {}, loadedFor: null }),
-    }));
-    try {
-      const [raw, summaries] = await Promise.all([
-        api.get<any[]>('/trades'),
-        api.get<Record<string, any>>('/trades/summary/daily').catch(() => ({}))
-      ]);
-      if (useAuthStore.getState().user?.id !== owner) return;
-      set({ loadedFor: owner, trades: raw.map(normalize), dailySummaries: summaries, loading: false });
-    } catch (err: any) {
-      if (useAuthStore.getState().user?.id !== owner) return;
-      console.error('fetchTrades error:', err);
-      set({ loadedFor: owner, error: err.message, loading: false });
+    if (pendingTradesFetch?.owner === owner) {
+      return pendingTradesFetch.promise;
     }
+
+    const run = (async () => {
+      set(state => ({
+        loading: true, error: null,
+        ...(state.loadedFor === owner ? {} : { trades: [], dailySummaries: {}, loadedFor: null }),
+      }));
+      try {
+        const [raw, summaries] = await Promise.all([
+          api.get<any[]>('/trades'),
+          api.get<Record<string, any>>('/trades/summary/daily').catch(() => ({}))
+        ]);
+        if (useAuthStore.getState().user?.id !== owner) return;
+        set({ loadedFor: owner, trades: raw.map(normalize), dailySummaries: summaries, loading: false });
+      } catch (err: any) {
+        if (useAuthStore.getState().user?.id !== owner) return;
+        console.error('fetchTrades error:', err);
+        set({ loadedFor: owner, error: err.message, loading: false });
+      } finally {
+        if (pendingTradesFetch?.owner === owner) {
+          pendingTradesFetch = null;
+        }
+      }
+    })();
+
+    pendingTradesFetch = { owner, promise: run };
+    return run;
   },
 
   addTrade: async (tradeData) => {
+    const scope = activeTradeScope();
     try {
       const raw = await api.post<any>('/trades', tradeData);
+      if (!scope || scope !== activeTradeScope()) return;
       const newTrade = normalize(raw);
       set((state) => ({ trades: [newTrade, ...state.trades] }));
       useAnalyticsStore.getState().invalidate();
@@ -104,8 +126,10 @@ export const useTradeStore = create<TradeState>((set) => ({
   },
 
   updateTrade: async (id, updates) => {
+    const scope = activeTradeScope();
     try {
       const raw = await api.patch<any>(`/trades/${id}`, updates);
+      if (!scope || scope !== activeTradeScope()) return;
       const updated = normalize(raw);
       set((state) => ({
         trades: state.trades.map((t) => (t.id === id ? updated : t)),
@@ -119,15 +143,12 @@ export const useTradeStore = create<TradeState>((set) => ({
   },
 
   deleteTrade: async (id) => {
-    try {
-      await api.delete(`/trades/${id}`);
-      set((state) => ({ trades: state.trades.filter((t) => t.id !== id) }));
-      useAnalyticsStore.getState().invalidate();
-      useAnalyticsStore.getState().fetchAnalytics().catch(() => {});
-    } catch (err: any) {
-      console.error('deleteTrade error:', err);
-      set({ error: err.message });
-    }
+    const scope = activeTradeScope();
+    await api.delete(`/trades/${id}`);
+    if (!scope || scope !== activeTradeScope()) return;
+    set((state) => ({ trades: state.trades.filter((t) => t.id !== id) }));
+    useAnalyticsStore.getState().invalidate();
+    useAnalyticsStore.getState().fetchAnalytics().catch(() => {});
   },
 
   clearAll: () => set({ trades: [], loadedFor: null, dailySummaries: {}, error: null, loading: false }),

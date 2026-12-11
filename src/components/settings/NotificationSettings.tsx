@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell, Globe, Volume2, VolumeX, AlertTriangle, Info,
   Target, TrendingDown, Activity, Brain, FileText,
@@ -9,7 +9,7 @@ import {
 import { useNotificationStore, NotificationCategory, NotificationPriority } from '../../stores/notificationStore';
 import { useSystemNotifications } from '../../hooks/useSystemNotifications';
 import { useNotificationSound } from '../../hooks/useNotificationSound';
-import { useVoiceStore } from '../../stores/voiceStore';
+
 import { api } from '../../lib/api';
 import { notify } from '../../lib/notify';
 import { cn } from '../../lib/cn';
@@ -267,9 +267,14 @@ export default function NotificationSettings() {
     setFlashTabTitle,
   } = useNotificationStore();
 
-  const { permission, isSupported, requestPermission, sendSystemNotification } = useSystemNotifications();
+  const { permission, isSupported, requestPermission } = useSystemNotifications(false);
   const { playSound } = useNotificationSound();
 
+  const timers = useRef(new Map<string, number>());
+  useEffect(() => {
+    const active = timers.current;
+    return () => { active.forEach(timer => window.clearInterval(timer)); active.clear(); };
+  }, []);
   const [activeCountdowns, setActiveCountdowns] = useState<Record<string, number>>({});
 
   const isCategoryEnabled = (cat: NotificationCategory, defaultGlobal: boolean): boolean => {
@@ -284,75 +289,39 @@ export default function NotificationSettings() {
     return true; // Default all priorities to enabled
   };
 
-  const dispatchTestAlert = async (preset: TestPreset) => {
-    if (activeCountdowns[preset.id] !== undefined) return;
 
-    if ('Notification' in window && Notification.permission !== 'granted') {
-      const p = await requestPermission();
-      if (p !== 'granted') {
-        notify.warning('Browser notification permission is required for Desktop OS alerts.');
+  function dispatchTestAlert(preset: TestPreset) {
+    if (timers.current.has(preset.id)) return;
+    setActiveCountdowns(previous => ({ ...previous, [preset.id]: 5 }));
+    let remaining = 5;
+    const timer = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining > 0) {
+        setActiveCountdowns(previous => ({ ...previous, [preset.id]: remaining }));
         return;
       }
-    }
-
-    notify.info(`⏱️ 5-second countdown started for ${preset.title}! Switch tabs or minimize now.`);
-    
-    let secondsLeft = 5;
-    setActiveCountdowns((prev) => ({ ...prev, [preset.id]: 5 }));
-
-    const interval = setInterval(() => {
-      secondsLeft -= 1;
-      if (secondsLeft <= 0) {
-        clearInterval(interval);
-        setActiveCountdowns((prev) => {
-          const next = { ...prev };
+      window.clearInterval(timer);
+      void api.post('/notifications/test', {
+        category: preset.category,
+        priority: preset.priority,
+        title: preset.title,
+        description: preset.description,
+        displayScope: 'both',
+        actionLabel: 'View details',
+        actionUrl: preset.actionUrl,
+      }).catch(() => {
+        notify.error('Could not send the test notification');
+      }).finally(() => {
+        timers.current.delete(preset.id);
+        setActiveCountdowns(previous => {
+          const next = { ...previous };
           delete next[preset.id];
           return next;
         });
-
-        // 1. Play audio chime
-        playSound(preset.priority);
-
-        // 2. Speak alert if voice AI engine is enabled
-        try {
-          useVoiceStore.getState().speakNotification(preset.title, preset.description);
-        } catch (vErr) {
-          console.warn('[NotificationTest] Voice speak error:', vErr);
-        }
-
-        // 3. Direct desktop OS notification
-        sendSystemNotification({
-          id: 'test-' + Date.now(),
-          title: preset.title,
-          description: preset.description,
-          category: preset.category,
-          priority: preset.priority,
-          displayScope: 'both',
-          timestamp: Date.now(),
-          isRead: false,
-          actionLabel: 'View Details',
-          actionUrl: preset.actionUrl,
-        });
-
-        // 3. Dispatch to backend for database persistence and SSE stream broadcast
-        api.post('/notifications/test', {
-          category: preset.category,
-          priority: preset.priority,
-          title: preset.title,
-          description: preset.description,
-          displayScope: 'both',
-          actionLabel: 'View Details',
-          actionUrl: preset.actionUrl,
-        }).catch((err) => {
-          console.error('[NotificationTest] Backend emission error:', err);
-        });
-
-        notify.success(`Simulated ${preset.priority} alert emitted!`);
-      } else {
-        setActiveCountdowns((prev) => ({ ...prev, [preset.id]: secondsLeft }));
-      }
+      });
     }, 1000);
-  };
+    timers.current.set(preset.id, timer);
+  }
 
   return (
     <div className="space-y-8 animate-fadeIn">
@@ -666,21 +635,21 @@ export default function NotificationSettings() {
             <div>
               <div className="flex items-center gap-2.5">
                 <h4 className="font-display font-bold text-base text-primary">
-                  Live Alert Testing & Verification Suite
+                  Test notifications
                 </h4>
                 <span className="px-2 py-0.5 rounded-md bg-iris/10 border border-iris/20 text-iris text-[10px] font-bold">
                   SSE REAL-TIME
                 </span>
               </div>
               <p className="text-xs text-tertiary mt-0.5">
-                Click any alert to trigger a 5-second countdown. Switch to another tab to test desktop and tab title notifications!
+                Send a test alert after five seconds. Stay here to test the in-app banner, or switch tabs to test desktop delivery.
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-iris/10 border border-iris/25 text-iris text-xs font-semibold shrink-0">
             <Clock className="w-4 h-4 text-iris" />
-            <span>5s Switch-Tab Delay on all tests</span>
+            <span>5-second delay</span>
           </div>
         </div>
 

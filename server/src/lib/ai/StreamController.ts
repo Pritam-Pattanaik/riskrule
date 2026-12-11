@@ -5,8 +5,15 @@ export interface StreamDonePayload {
   messageId?: string;
   conversationId?: string;
   promptVersion: string;
+  detectedMode?: string;
   tokensIn?: number;
   tokensOut?: number;
+  latencyMs: number;
+}
+
+export interface FlushedStreamResult {
+  fullText: string;
+  disciplineData: any;
   latencyMs: number;
 }
 
@@ -19,6 +26,7 @@ export class StreamController {
   private disciplineParsed: any = null;
   private heartbeatInterval: NodeJS.Timeout | null = null;
   private startTime: number;
+  private flushedResult: FlushedStreamResult | null = null;
 
   constructor(res: Response) {
     this.res = res;
@@ -34,21 +42,25 @@ export class StreamController {
     // Start 15-second heartbeat
     this.heartbeatInterval = setInterval(() => {
       try {
-        this.res.write(': heartbeat\n\n');
-        this.res.flushHeaders?.();
+        if (!this.res.writableEnded) {
+          this.res.write(': heartbeat\n\n');
+          this.res.flushHeaders?.();
+        }
       } catch {
         this.cleanup();
       }
     }, 15000);
+    this.res.once('close', () => this.cleanup());
   }
 
   /**
    * Processes an incoming LLM token chunk and filters out DISCIPLINE_JSON tags with regex resilience
    */
   handleChunk(chunk: string): void {
+    if (!chunk) return;
     if (!this.isCapturingDiscipline) {
       this.buffer += chunk;
-      
+
       // Match start tag with flexible spacing
       const startMatch = this.buffer.match(/<!--\s*DISCIPLINE_JSON\s*-->/i);
       if (startMatch && startMatch.index !== undefined) {
@@ -106,27 +118,25 @@ export class StreamController {
   }
 
   private emitChunk(text: string): void {
-    if (!text) return;
+    if (!text || this.res.writableEnded) return;
     this.res.write(`event: chunk\ndata: ${JSON.stringify({ text })}\n\n`);
     this.res.flushHeaders?.();
   }
 
   private emitDiscipline(data: any): void {
+    if (this.res.writableEnded) return;
     this.res.write(`event: discipline\ndata: ${JSON.stringify(data)}\n\n`);
     this.res.flushHeaders?.();
   }
 
   /**
-   * Finalizes the stream and returns completed data for persistence
+   * Flushes any buffered trailing text/discipline payload without closing the SSE response,
+   * so callers can persist the completed message and include its real messageId in `done`.
    */
-  finish(payload: { promptVersion: string; messageId?: string; conversationId?: string; detectedMode?: string }): {
-    fullText: string;
-    disciplineData: any;
-    latencyMs: number;
-  } {
-    // Flush remaining buffer if not in discipline mode
+  flush(): FlushedStreamResult {
+    if (this.flushedResult) return this.flushedResult;
+
     if (!this.isCapturingDiscipline && this.buffer) {
-      // Strip any lingering comment fragment before emission
       const cleaned = this.buffer.replace(/<!--\s*DISCIPLINE_JSON[\s\S]*$/i, '');
       if (cleaned) {
         this.emitChunk(cleaned);
@@ -134,36 +144,52 @@ export class StreamController {
       }
       this.buffer = '';
     } else if (this.isCapturingDiscipline && this.disciplineBuffer) {
-      // If stream ended while capturing, parse what we have without leaking raw tags
       const cleanedJson = this.disciplineBuffer.replace(/<!--\s*\/DISCIPLINE_JSON[\s\S]*$/i, '').trim();
       this.parseAndEmitDiscipline(cleanedJson);
       this.disciplineBuffer = '';
     }
 
-    const latencyMs = Date.now() - this.startTime;
+    this.flushedResult = {
+      fullText: this.fullText.trim(),
+      disciplineData: this.disciplineParsed,
+      latencyMs: Date.now() - this.startTime,
+    };
+    return this.flushedResult;
+  }
+
+  /**
+   * Finalizes the stream, sends the `done` event, and closes the HTTP response.
+   */
+  finish(payload: { promptVersion: string; messageId?: string; conversationId?: string; detectedMode?: string }): FlushedStreamResult {
+    const flushed = this.flush();
 
     const doneData: StreamDonePayload = {
       messageId: payload.messageId,
       conversationId: payload.conversationId,
       promptVersion: payload.promptVersion,
-      latencyMs,
+      detectedMode: payload.detectedMode,
+      latencyMs: flushed.latencyMs,
     };
 
-    this.res.write(`event: done\ndata: ${JSON.stringify(doneData)}\n\n`);
-    this.cleanup();
-    this.res.end();
+    if (!this.res.writableEnded) {
+      this.res.write(`event: done\ndata: ${JSON.stringify(doneData)}\n\n`);
+      this.cleanup();
+      this.res.end();
+    } else {
+      this.cleanup();
+    }
 
-    return {
-      fullText: this.fullText.trim(),
-      disciplineData: this.disciplineParsed,
-      latencyMs,
-    };
+    return flushed;
   }
 
   sendError(errorMsg: string, code: number = 500): void {
-    this.res.write(`event: error\ndata: ${JSON.stringify({ error: errorMsg, code })}\n\n`);
-    this.cleanup();
-    this.res.end();
+    if (!this.res.writableEnded) {
+      this.res.write(`event: error\ndata: ${JSON.stringify({ error: errorMsg, code })}\n\n`);
+      this.cleanup();
+      this.res.end();
+    } else {
+      this.cleanup();
+    }
   }
 
   private cleanup(): void {

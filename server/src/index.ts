@@ -2,16 +2,11 @@ import path from 'path';
 import dotenv from 'dotenv';
 
 // Load environment variables gracefully from available locations
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
-dotenv.config({ path: path.resolve(process.cwd(), '.env') });
-dotenv.config({ path: path.resolve(process.cwd(), 'server/.env') });
-dotenv.config();
-
-// Allow self-signed / local TLS certs in development
-if (process.env.NODE_ENV !== 'production') {
-  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-}
+dotenv.config({ path: path.resolve(__dirname, '../.env'), quiet: true });
+dotenv.config({ path: path.resolve(__dirname, '../../.env'), quiet: true });
+dotenv.config({ path: path.resolve(process.cwd(), '.env'), quiet: true });
+dotenv.config({ path: path.resolve(process.cwd(), 'server/.env'), quiet: true });
+dotenv.config({ quiet: true });
 
 import * as Sentry from '@sentry/node';
 import express from 'express';
@@ -23,6 +18,7 @@ import { logger } from './lib/logger';
 import helmet from 'helmet';
 import { doubleCsrf } from 'csrf-csrf';
 import { config } from './config/env';
+import { globalApiLimiter } from './middleware/rateLimiters';
 
 // Force IPv4 resolution for Neon/Prisma stability
 dns.setDefaultResultOrder('ipv4first');
@@ -50,12 +46,17 @@ import voiceRoutes from './routes/voice';
 import affiliateRoutes from './routes/affiliate';
 import paymentRoutes from './routes/payment';
 import publicChatRoutes from './routes/publicChat';
+import orgVaultRoutes from './routes/orgVault';
+import orgRoutes from './routes/org';
+import mentorReviewRoutes from './routes/mentorReviews';
+import supportRoutes from './routes/support';
 import { startNewsEngine, stopNewsEngine } from './news-engine';
 import { marketWorker } from './services/MarketWorker';
 import { flowDataWorker } from './flow/workers/FlowDataWorker';
 import { signalWorker } from './flow/workers/SignalWorker';
 
 const app = express();
+app.set('trust proxy', config.trustedProxyAddresses.length ? config.trustedProxyAddresses : false);
 
 // Initialize Sentry (wrapped in try-catch for resilience in serverless environments)
 if (process.env.SENTRY_DSN) {
@@ -79,7 +80,22 @@ app.use(express.json({
   },
 }));
 app.use(cookieParser());
-app.use(helmet());
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+        baseUri: ["'none'"],
+        formAction: ["'none'"],
+      },
+    },
+    frameguard: { action: 'deny' },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    hsts: process.env.NODE_ENV === 'production' ? { maxAge: 31536000, includeSubDomains: true } : false,
+  }),
+);
+app.disable('x-powered-by');
 
 // ── CSRF Protection via csrf-csrf (double-submit cookie) ───────────────────────
 // Replaces deprecated `csurf` which crashed in Vercel serverless environments.
@@ -105,12 +121,12 @@ const { generateCsrfToken, doubleCsrfProtection } = doubleCsrf({
 });
 
 // Logging middleware
-const morganFormat = process.env.NODE_ENV !== 'production' ? 'dev' : 'combined';
-app.use(morgan(morganFormat, { stream: { write: (msg: string) => logger.info(msg.trim()) } }));
+app.use(morgan((tokens, req, res) => {
+  const path = (tokens.url(req, res) ?? '').split('?')[0];
+  return `${tokens.method(req, res)} ${path} ${tokens.status(req, res)} ${tokens['response-time'](req, res)} ms`;
+}, { stream: { write: (msg: string) => logger.info(msg.trim()) } }));
 
-// Static files
-app.use(express.static(path.join(process.cwd(), 'public')));
-app.get('/', (_req, res) => res.redirect('/api-tester.html'));
+// Public API tester / static dev HTML directory disabled in hardened builds
 
 // CSRF Token endpoint — must be registered BEFORE the CSRF protection middleware
 // so it can set the cookie and generate the token on first visit.
@@ -129,13 +145,17 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
+// Apply global network rate ceiling to /api routes (excluding health check)
+app.use('/api', (req, res, next) => {
+  if (req.method === 'GET' && req.path === '/health') return next();
+  return globalApiLimiter(req, res, next);
+});
+
 // Apply CSRF protection to mutating API calls only.
-// SSE streaming endpoints are excluded (EventSource cannot send custom headers).
-const SSE_PATHS = ['/market/stream', '/market/ai-summary/stream', '/v1/flow/stream', '/affiliate/click', '/payment/webhook'];
 app.use('/api', (req, res, next) => {
   const method = req.method.toUpperCase();
   if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return next();
-  if (SSE_PATHS.some(p => req.path.startsWith(p))) return next();
+  if (method === 'POST' && req.path === '/payment/webhook') return next();
   return doubleCsrfProtection(req, res, next);
 });
 
@@ -167,11 +187,15 @@ app.use('/api/news-engine', newsEngineRoutes);
 app.use('/api/v1/flow', flowRoutes);
 app.use('/api/voice', voiceRoutes);
 app.use('/api/public-chat', publicChatRoutes);
+app.use('/api/org/vault', orgVaultRoutes);
+app.use('/api/org', orgRoutes);
+app.use('/api/mentor-reviews', mentorReviewRoutes);
+app.use('/api/support', supportRoutes);
 
 // Global Error Handler (catches CSRF errors and unhandled exceptions)
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   if (err.code === 'EBADCSRFTOKEN') {
-    res.status(403).json({ error: 'Invalid or missing CSRF token' });
+    res.status(403).json({ error: 'Invalid or missing CSRF token', code: 'INVALID_CSRF_TOKEN' });
     return;
   }
   logger.error('[Unhandled Error]', { message: err.message, stack: err.stack });

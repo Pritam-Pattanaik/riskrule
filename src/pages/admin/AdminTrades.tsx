@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   TrendingUp,
@@ -31,6 +32,7 @@ import AnimatedNumber from '../../components/admin/AnimatedNumber';
 import { SkeletonCard, SkeletonTable, SkeletonChart } from '../../components/admin/SkeletonLoader';
 import { cn } from '../../lib/cn';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { useAuthStore } from '../../stores/authStore';
 
 interface UserMeta {
   id: string;
@@ -103,7 +105,7 @@ interface FlatTradesResponse {
   stats: OverallStats;
 }
 
-const MARKETS = ['ALL', 'EQUITY', 'F&O', 'COMMODITY', 'CURRENCY', 'CRYPTO'];
+const MARKETS = ['ALL', 'NSE', 'BSE', 'MCX', 'F&O', 'EQUITY', 'COMMODITY', 'CURRENCY', 'CRYPTO'];
 const STATUSES = ['ALL', 'WIN', 'LOSS', 'OPEN', 'CLOSED', 'CANCELLED'];
 const PIE_COLORS = ['#4F8EF7', '#22C55E', '#F43F5E', '#F59E0B', '#8B7CF8', '#EC4899'];
 
@@ -122,13 +124,12 @@ const roleBadge = (role?: string) => {
 
 export default function AdminTrades() {
   const navigate = useNavigate();
+  const userId = useAuthStore((state) => state.user?.id);
   const [searchParams, setSearchParams] = useSearchParams();
 
-  // View mode: 'grouped' (user cards), 'spotlight' (single user detail), 'stream' (flat chronological stream)
-  const [viewMode, setViewMode] = useState<'grouped' | 'spotlight' | 'stream'>('grouped');
-
-  // Selected specific user for spotlight mode
-  const [selectedUserId, setSelectedUserId] = useState<string>(searchParams.get('userId') || 'ALL');
+  const [view, setView] = useState<'grouped' | 'stream'>('grouped');
+  const selectedUserId = searchParams.get('userId') || 'ALL';
+  const viewMode = selectedUserId === 'ALL' ? view : 'spotlight';
 
   // Filter states
   const [searchQuery, setSearchQuery] = useState('');
@@ -149,9 +150,14 @@ export default function AdminTrades() {
   const [totalPages, setTotalPages] = useState(1);
   const [stats, setStats] = useState<OverallStats | null>(null);
 
-  // Available users list for dropdown picker
-  const [allUsers, setAllUsers] = useState<UserMeta[]>([]);
-  const [loadingUsersList, setLoadingUsersList] = useState(false);
+  const usersQuery = useQuery({
+    queryKey: ['platform-trade-user-lookup', userId, debouncedSearch],
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ limit: '25', search: debouncedSearch });
+      return api.get<{ users: UserMeta[] }>(`/admin/users/list?${params}`, signal);
+    },
+  });
+  const users = usersQuery.data?.users;
 
   // Expanded accordions state: Set of userIds
   const [expandedUserIds, setExpandedUserIds] = useState<Set<string>>(new Set());
@@ -169,35 +175,9 @@ export default function AdminTrades() {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Load user directory once for dropdown selection
-  useEffect(() => {
-    const loadUsersDirectory = async () => {
-      try {
-        setLoadingUsersList(true);
-        const data = await api.get<UserMeta[]>('/admin/users');
-        if (Array.isArray(data)) {
-          setAllUsers(data);
-        }
-      } catch (err) {
-        console.warn('Failed to load user directory for trade filter:', err);
-      } finally {
-        setLoadingUsersList(false);
-      }
-    };
-    loadUsersDirectory();
-  }, []);
-
-  // Update selectedUserId when query param changes
-  useEffect(() => {
-    const paramUserId = searchParams.get('userId');
-    if (paramUserId && paramUserId !== selectedUserId) {
-      setSelectedUserId(paramUserId);
-      setViewMode('spotlight');
-    }
-  }, [searchParams]);
-
   // Fetch data depending on active view mode
-  const fetchData = useCallback(async () => {
+  const [requestVersion, setRequestVersion] = useState(0);
+  const fetchData = useCallback(async (signal: AbortSignal) => {
     try {
       setLoading(true);
       setError(null);
@@ -215,39 +195,39 @@ export default function AdminTrades() {
 
       if (viewMode === 'grouped' && selectedUserId === 'ALL') {
         // Grouped by user mode
-        const data = await api.get<GroupedResponse>(`/admin/trades/by-user?${params}`);
+        const data = await api.get<GroupedResponse>(`/admin/trades/by-user?${params}`, signal);
+        if (signal.aborted) return;
         setUserGroups(data.userGroups || []);
         setTotalItems(data.totalUsers || 0);
         setTotalPages(data.totalPages || 1);
         setStats(data.stats || null);
 
         // Auto-expand first 2 users if empty
-        if (expandedUserIds.size === 0 && data.userGroups?.length > 0) {
-          const initialExpanded = new Set<string>();
-          data.userGroups.slice(0, 2).forEach((g) => initialExpanded.add(g.user.id));
-          setExpandedUserIds(initialExpanded);
-        }
+        setExpandedUserIds((expanded) => expanded.size ? expanded : new Set(data.userGroups.slice(0, 2).map((group) => group.user.id)));
       } else {
         // Spotlight mode (specific user) or Stream mode (flat chronological)
         if (selectedUserId !== 'ALL') {
           params.set('userId', selectedUserId);
         }
-        const data = await api.get<FlatTradesResponse>(`/admin/trades?${params}`);
+        const data = await api.get<FlatTradesResponse>(`/admin/trades?${params}`, signal);
+        if (signal.aborted) return;
         setFlatTrades(data.trades || []);
         setTotalItems(data.total || 0);
         setTotalPages(Math.ceil((data.total || 0) / (viewMode === 'grouped' ? 10 : 20)) || 1);
         setStats(data.stats || null);
       }
     } catch (err: any) {
-      setError(err.message || 'Failed to fetch trade data');
+      if (!signal.aborted) setError(err.message || 'Failed to fetch trade data');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   }, [page, viewMode, selectedUserId, debouncedSearch, market, status, startDate, endDate]);
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    const controller = new AbortController();
+    void fetchData(controller.signal);
+    return () => controller.abort();
+  }, [fetchData, requestVersion]);
 
   // Expand / collapse single user
   const toggleUserExpanded = (userId: string) => {
@@ -272,17 +252,16 @@ export default function AdminTrades() {
   };
 
   // Switch to spotlight for a user
-  const handleSelectUser = (userId: string) => {
-    setSelectedUserId(userId);
+  const handleSelectUser = (userId: string, listing: 'grouped' | 'stream' = 'grouped') => {
     setPage(1);
+    const params = new URLSearchParams(searchParams);
     if (userId === 'ALL') {
-      setViewMode('grouped');
-      searchParams.delete('userId');
-      setSearchParams(searchParams);
+      setView(listing);
+      params.delete('userId');
     } else {
-      setViewMode('spotlight');
-      setSearchParams({ userId });
+      params.set('userId', userId);
     }
+    setSearchParams(params);
   };
 
   // Reset all filters
@@ -293,8 +272,7 @@ export default function AdminTrades() {
     setStatus('ALL');
     setStartDate('');
     setEndDate('');
-    setSelectedUserId('ALL');
-    setViewMode('grouped');
+    setView('grouped');
     setPage(1);
     setSearchParams({});
   };
@@ -302,8 +280,11 @@ export default function AdminTrades() {
   // Active selected user meta
   const selectedUserMeta = useMemo(() => {
     if (selectedUserId === 'ALL') return null;
-    return allUsers.find((u) => u.id === selectedUserId) || null;
-  }, [selectedUserId, allUsers]);
+    return users?.find((u) => u.id === selectedUserId)
+      ?? flatTrades.find((trade) => trade.userId === selectedUserId)?.user
+      ?? userGroups.find((group) => group.user.id === selectedUserId)?.user
+      ?? null;
+  }, [selectedUserId, users, flatTrades, userGroups]);
 
   // Market distribution for pie chart
   const pieData = useMemo(() => {
@@ -448,10 +429,7 @@ export default function AdminTrades() {
           </button>
 
           <button
-            onClick={() => {
-              setViewMode('stream');
-              setPage(1);
-            }}
+            onClick={() => handleSelectUser('ALL', 'stream')}
             className={cn(
               'flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all',
               viewMode === 'stream' && selectedUserId === 'ALL'
@@ -469,7 +447,7 @@ export default function AdminTrades() {
       {error && (
         <div className="bg-danger/10 border border-danger/20 text-danger p-4 rounded-xl text-sm font-medium flex items-center justify-between">
           <span>{error}</span>
-          <button onClick={() => fetchData()} className="text-xs underline hover:opacity-80">
+          <button onClick={() => setRequestVersion((value) => value + 1)} className="text-xs underline hover:opacity-80">
             Retry
           </button>
         </div>
@@ -553,7 +531,7 @@ export default function AdminTrades() {
 
           <div className="flex items-center gap-3 self-end md:self-auto">
             <button
-              onClick={() => navigate(`/admin/users/${selectedUserId}`)}
+              onClick={() => navigate(`/app/admin/users/${selectedUserId}`)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-canvas border border-border text-xs font-medium text-primary hover:bg-surface-1 transition-colors shadow-sm"
             >
               <User className="w-3.5 h-3.5 text-iris" />
@@ -575,31 +553,36 @@ export default function AdminTrades() {
       <div className="card p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           {/* Trader Selector Dropdown */}
-          <div className="flex-1 min-w-[240px]">
+          <div className="min-w-0 flex-1 basis-48">
             <div className="relative">
               <User className="w-4 h-4 text-iris absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <select
                 value={selectedUserId}
+                aria-label="Choose trader"
                 onChange={(e) => handleSelectUser(e.target.value)}
                 className={cn(inputCls, 'w-full pl-9 font-medium text-primary cursor-pointer')}
-                disabled={loadingUsersList}
               >
-                <option value="ALL">👥 All Traders (Grouped by User)</option>
-                {allUsers.map((u) => (
+                <option value="ALL">All traders</option>
+                {selectedUserId !== 'ALL' && !users?.some((user) => user.id === selectedUserId) &&
+                  <option value={selectedUserId}>{selectedUserMeta?.fullName ?? selectedUserMeta?.email ?? 'Selected trader'}</option>}
+                {users?.map((u) => (
                   <option key={u.id} value={u.id}>
-                    👤 {u.fullName ? `${u.fullName} (${u.email})` : u.email}
-                    {u.totalTrades ? ` — ${u.totalTrades} trades` : ''}
+                    {u.fullName ? `${u.fullName} (${u.email})` : u.email}
                   </option>
                 ))}
               </select>
             </div>
+            {usersQuery.isError ? <button type="button" className="text-xs text-accent underline" onClick={() => void usersQuery.refetch()}>Retry trader lookup</button>
+              : <p className="mt-1 text-xs text-secondary">Search by name or email to find more traders.</p>}
           </div>
 
           {/* Search Input */}
-          <div className="relative flex-1 min-w-[220px]">
+          <div className="relative min-w-0 flex-1 basis-48">
             <Search className="w-4 h-4 text-tertiary absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
+              aria-label="Search trades"
+              maxLength={150}
               placeholder="Search by trader name, email, or symbol…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -620,6 +603,7 @@ export default function AdminTrades() {
             <Filter className="w-3.5 h-3.5 text-tertiary hidden sm:block" />
             <select
               value={market}
+              aria-label="Filter by market"
               onChange={(e) => {
                 setMarket(e.target.value);
                 setPage(1);
@@ -637,6 +621,7 @@ export default function AdminTrades() {
           {/* Status Dropdown */}
           <select
             value={status}
+            aria-label="Filter by trade status"
             onChange={(e) => {
               setStatus(e.target.value);
               setPage(1);
@@ -858,7 +843,7 @@ export default function AdminTrades() {
                             <div className="px-4 py-2 bg-surface-1/50 border-b border-border flex items-center justify-between text-xs">
                               <span className="text-secondary font-medium">
                                 Recent Trades for {group.user.fullName || group.user.email} (
-                                {group.trades.length})
+                                {group.trades.length} of {group.stats.totalTrades})
                               </span>
                               <div className="flex items-center gap-2">
                                 <button
@@ -875,7 +860,7 @@ export default function AdminTrades() {
                                 <button
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    navigate(`/admin/users/${group.user.id}`);
+                                    navigate(`/app/admin/users/${group.user.id}`);
                                   }}
                                   className="text-secondary hover:text-primary flex items-center gap-1"
                                 >

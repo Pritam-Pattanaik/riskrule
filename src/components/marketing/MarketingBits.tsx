@@ -1,8 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { cn } from '../../lib/cn';
-import { TypedHeading, UnfoldHeading } from './Perspective';
-import { Reveal } from './Typewriter';
 
 /**
  * Shared marketing building blocks. Colours come from the .landing tokens in index.css:
@@ -10,6 +8,7 @@ import { Reveal } from './Typewriter';
  */
 
 export const container = 'mx-auto w-full max-w-[1200px] px-5 sm:px-8';
+export const journalSignupLabel = 'Start your free journal';
 
 const buttonBase =
   'inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-5 text-[15px] font-semibold ' +
@@ -42,7 +41,7 @@ export const h2Class =
   'font-display text-[32px] font-bold leading-[1.08] tracking-[-0.03em] text-primary sm:text-[42px]';
 export const leadClass = 'text-[17px] leading-[1.65] text-secondary sm:text-[18px]';
 
-/** Opens every section: a left-aligned title and one line of context. */
+/** Opens every section with a title and one line of context. */
 export function Section({
   id,
   title,
@@ -62,8 +61,8 @@ export function Section({
     <section id={id} className={cn('scroll-mt-20 py-16 sm:py-24', className)}>
       <div className={container}>
         <header className={cn('mb-12 max-w-2xl', align === 'center' && 'mx-auto text-center')}>
-          <UnfoldHeading className={h2Class} style={{ textWrap: 'balance' }}>{title}</UnfoldHeading>
-          {lead && <Reveal as="p" delay={0.5} start="top 92%" className={cn(leadClass, 'mt-4')}>{lead}</Reveal>}
+          <h2 className={cn(h2Class, 'text-balance')}>{title}</h2>
+          {lead && <p className={cn(leadClass, 'mt-4 text-pretty')}>{lead}</p>}
         </header>
         {children}
       </div>
@@ -85,21 +84,13 @@ export function PageHero({
 }) {
   return (
     <section className="relative overflow-hidden border-b border-primary/10">
-      <div className="hero-backdrop pointer-events-none absolute inset-0" aria-hidden="true" />
       <div className={cn(container, 'relative grid items-center gap-10 py-14 sm:py-20', aside && 'lg:grid-cols-[1.1fr_0.9fr] lg:gap-16')}>
         <div>
-          <TypedHeading
-            as="h1"
-            trigger="load"
-            delay={0.15}
-            cps={46}
-            className={cn(h1Class, 'max-w-3xl !text-[40px] !tracking-[-0.03em] sm:!text-[54px] lg:!text-[64px]')}
-            style={{ textWrap: 'balance' }}
-          >
+          <h1 className={cn(h1Class, 'max-w-3xl text-balance')}>
             {title}
-          </TypedHeading>
-          <Reveal as="p" trigger="load" delay={0.7} className={cn(leadClass, 'mt-5 max-w-xl')}>{lead}</Reveal>
-          {children && <Reveal trigger="load" delay={0.9} className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3">{children}</Reveal>}
+          </h1>
+          <p className={cn(leadClass, 'mt-5 max-w-xl')}>{lead}</p>
+          {children && <div className="mt-6 flex flex-wrap items-center gap-3">{children}</div>}
         </div>
         {aside}
       </div>
@@ -140,7 +131,6 @@ export function CtaBand({
   return (
     <section className="px-5 pb-16 sm:px-8 sm:pb-24" aria-label="Get started">
       <div className="ink relative mx-auto max-w-[1200px] overflow-hidden rounded-3xl px-6 py-14 sm:px-14 sm:py-16">
-        <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-[var(--brand-green)]/20 blur-[90px]" aria-hidden="true" />
         <h2 className="relative max-w-2xl font-display text-[32px] font-bold leading-[1.08] tracking-[-0.03em] text-white sm:text-[44px]" style={{ textWrap: 'balance' }}>
           {title}
         </h2>

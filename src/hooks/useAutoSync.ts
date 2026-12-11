@@ -6,48 +6,44 @@ import { useBrokerStore } from '../stores/brokerStore';
 const AUTO_SYNC_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 
 export function useAutoSync() {
-  const initialize = useAuthStore(state => state.initialize);
   const fetchTrades = useTradeStore(state => state.fetchTrades);
-  const token = useAuthStore(state => state.token);
   const userId = useAuthStore(state => state.user?.id);
   const loading = useAuthStore(state => state.loading);
+  const restricted = useAuthStore(state => state.user?.mustChangePassword || state.organization?.status === 'EXPIRED');
   const fetchConnections = useBrokerStore(state => state.fetchConnections);
   const syncAll = useBrokerStore(state => state.syncAll);
 
-  const startedFor = useRef<string | null>(null);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const initialLoad = useRef<{ userId: string; requests: Promise<unknown>; synced: boolean } | null>(null);
 
   useEffect(() => {
-    initialize();
-  }, [initialize]);
-
-  useEffect(() => {
-    if (loading || !userId || !token) {
-      startedFor.current = null;
+    if (loading || !userId || restricted) {
+      initialLoad.current = null;
       return;
     }
 
-    if (startedFor.current !== userId) {
-      startedFor.current = userId;
-      void Promise.all([fetchTrades(), fetchConnections()]).then(() => {
-        if (useAuthStore.getState().user?.id !== userId) return;
-        if (useBrokerStore.getState().connections.some(c => c.isActive)) {
-          syncAll().catch(err => console.warn('[AutoSync] Background sync error:', err));
-        }
-      });
+    if (initialLoad.current?.userId !== userId) {
+      initialLoad.current = { userId, requests: Promise.all([fetchTrades(), fetchConnections()]), synced: false };
     }
 
-    intervalRef.current = setInterval(async () => {
+    const load = initialLoad.current;
+    let active = true;
+    void load.requests.then(() => {
+      if (!active || load.synced || useAuthStore.getState().user?.id !== userId) return;
+      load.synced = true;
+      if (useBrokerStore.getState().connections.some(c => c.isActive)) {
+        syncAll().catch(err => console.warn('[AutoSync] Background sync error:', err));
+      }
+    });
+
+    const interval = setInterval(() => {
       const { isSyncing, connections } = useBrokerStore.getState();
-      if (isSyncing || !connections.some(c => c.isActive)) return;
+      if (document.hidden || isSyncing || !connections.some(c => c.isActive)) return;
       syncAll().catch(err => console.warn('[PeriodicSync] Error:', err));
     }, AUTO_SYNC_INTERVAL_MS);
 
     return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
+      active = false;
+      clearInterval(interval);
     };
-  }, [loading, userId, token, fetchTrades, fetchConnections, syncAll]);
+  }, [loading, userId, restricted, fetchTrades, fetchConnections, syncAll]);
 }

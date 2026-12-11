@@ -29,12 +29,8 @@ export const useGoalStore = create<GoalState>((set, get) => ({
     }
   },
   addGoal: async (goal) => {
-    try {
-      const newGoal = await api.post<any>('/goals', goal);
-      set({ goals: [...get().goals, { ...newGoal, completions: [] }] });
-    } catch (e) {
-      throw e;
-    }
+    const newGoal = await api.post<any>('/goals', goal);
+    set({ goals: [...get().goals, { ...newGoal, completions: [] }] });
   },
   completeGoal: async (id, date, completed) => {
     try {

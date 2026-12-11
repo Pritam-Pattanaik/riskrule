@@ -15,6 +15,19 @@ import { api } from '../../lib/api';
 // Approximate word count for truncation threshold
 const EXPAND_THRESHOLD = 120;
 
+function safeMarkdownUrl(url: string): string {
+  const trimmed = String(url || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/') || trimmed.startsWith('#')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:' || parsed.protocol === 'mailto:') {
+      return parsed.toString();
+    }
+  } catch { /* reject malformed or dangerous schemes like javascript: / data: */ }
+  return '';
+}
+
 function countWords(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
 }
@@ -128,7 +141,7 @@ export function AIMessage({
             "[&>table>tbody>tr>td]:py-1.5 [&>table>tbody>tr>td]:border-b [&>table>tbody>tr>td]:border-border/50 [&>table>tbody>tr>td]:text-secondary",
             "[&>hr]:border-border/50 [&>hr]:my-3"
           )}>
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+            <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={safeMarkdownUrl}>
               {displayContent}
             </ReactMarkdown>
           </div>

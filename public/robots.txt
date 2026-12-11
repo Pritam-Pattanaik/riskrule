@@ -1,4 +1,4 @@
 User-agent: *
 Disallow: /api/
 
-Sitemap: https://riskrule.app/sitemap.xml
+Sitemap: https://www.riskrule.in/sitemap.xml

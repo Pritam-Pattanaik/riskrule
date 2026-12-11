@@ -25,12 +25,8 @@ export const useNoteStore = create<NoteState>((set, get) => ({
     }
   },
   addNote: async (note) => {
-    try {
-      const newNote = await api.post<any>('/notes', note);
-      set({ notes: [newNote, ...get().notes] });
-    } catch (e) {
-      throw e;
-    }
+    const newNote = await api.post<any>('/notes', note);
+    set({ notes: [newNote, ...get().notes] });
   },
   updateNote: async (id, updates) => {
     try {

@@ -1,5 +1,5 @@
 import { useEffect, useCallback, useRef } from 'react';
-import { useNotificationStore, NotificationCategory, NotificationPriority } from '../stores/notificationStore';
+import { notificationActionPath, useNotificationStore, NotificationCategory, NotificationPriority } from '../stores/notificationStore';
 import type { NotificationItem } from '../stores/notificationStore';
 
 // ─── Default Category Routing ───────────────────────────────────────────────
@@ -32,69 +32,57 @@ export function shouldSendGlobal(
 }
 
 // ─── Dynamic Tab Title Flasher (for when user is in other tabs) ─────────────
-let _titleFlashInterval: any = null;
-const ORIGINAL_TITLE = typeof document !== 'undefined' ? document.title || 'RiskRule' : 'RiskRule';
+let stopTitleFlash: (() => void) | undefined;
 
 function flashTab(titleText: string) {
-  if (typeof document === 'undefined') return;
-  if (!document.hidden) return; // Only flash if user is on another tab
-
-  if (_titleFlashInterval) clearInterval(_titleFlashInterval);
-
-  let isAlternate = false;
-  _titleFlashInterval = setInterval(() => {
-    if (!document.hidden) {
-      if (_titleFlashInterval) clearInterval(_titleFlashInterval);
-      document.title = ORIGINAL_TITLE;
-      return;
-    }
-    document.title = isAlternate ? titleText : `(1) 🔔 ${ORIGINAL_TITLE}`;
-    isAlternate = !isAlternate;
+  if (!document.hidden) return;
+  stopTitleFlash?.();
+  const originalTitle = document.title;
+  const alertTitle = `New alert · ${titleText}`;
+  const timer = window.setInterval(() => {
+    document.title = document.title === alertTitle ? originalTitle : alertTitle;
   }, 1200);
-
-  // Clear when window regains focus
-  const clearOnFocus = () => {
-    if (_titleFlashInterval) clearInterval(_titleFlashInterval);
-    document.title = ORIGINAL_TITLE;
-    window.removeEventListener('focus', clearOnFocus);
+  function onVisibility() {
+    if (!document.hidden) stopTitleFlash?.();
+  }
+  document.addEventListener('visibilitychange', onVisibility);
+  stopTitleFlash = () => {
+    window.clearInterval(timer);
+    document.removeEventListener('visibilitychange', onVisibility);
+    if (document.title === alertTitle) document.title = originalTitle;
+    stopTitleFlash = undefined;
   };
-  window.addEventListener('focus', clearOnFocus);
 }
 
 /**
  * Hook that manages the Web Notifications API and Cross-Tab Alert sync.
  * Mount this once inside the authenticated MainLayout.
  */
-export function useSystemNotifications() {
-  const {
-    globalNotificationsEnabled,
-    categoryGlobalOverrides,
-    priorityGlobalOverrides,
-    flashTabTitle,
-    notifPermission,
-    setNotifPermission,
-    setSystemNotifCallback,
-  } = useNotificationStore();
+export function useSystemNotifications(register = true) {
+  const { setNotifPermission, setSystemNotifCallback } = useNotificationStore.getState();
+  const permission = useNotificationStore(state => state.notifPermission);
+  const activeNotifications = useRef(new Set<Notification>());
 
   // ── Permission Sync ──────────────────────────────────────────────────────
   useEffect(() => {
-    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (!register || typeof window === 'undefined' || !('Notification' in window)) return;
 
     setNotifPermission(Notification.permission);
 
-    if ('permissions' in navigator) {
-      navigator.permissions
-        .query({ name: 'notifications' as PermissionName })
-        .then((status) => {
-          status.onchange = () => {
-            if ('Notification' in window) {
-              setNotifPermission(Notification.permission);
-            }
-          };
-        })
-        .catch(() => {});
-    }
-  }, [setNotifPermission]);
+    if (!('permissions' in navigator)) return;
+    let active = true;
+    let permissionStatus: PermissionStatus | undefined;
+    const syncPermission = () => setNotifPermission(Notification.permission);
+    void navigator.permissions.query({ name: 'notifications' }).then(status => {
+      if (!active) return;
+      permissionStatus = status;
+      status.addEventListener('change', syncPermission);
+    }).catch(() => {});
+    return () => {
+      active = false;
+      permissionStatus?.removeEventListener('change', syncPermission);
+    };
+  }, [register, setNotifPermission]);
 
   // ── Send System Notification ─────────────────────────────────────────────
   const sendSystemNotification = useCallback((item: NotificationItem) => {
@@ -116,15 +104,8 @@ export function useSystemNotifications() {
     if (!enabled) return;
     if (!shouldSendGlobal(item, catOverrides, prioOverrides)) return;
 
-    const priorityIcons: Record<string, string> = {
-      Critical: '🚨',
-      Warning: '⚠️',
-      Success: '✅',
-      Information: 'ℹ️',
-    };
-
     const iconUrl = `${window.location.origin}/icon-192x192.png`;
-    const titleText = `${priorityIcons[item.priority] ?? ''} ${item.title}`;
+    const titleText = item.title;
 
     try {
       // Unique tag per notification prevents browser from suppressing repeated alerts
@@ -140,12 +121,15 @@ export function useSystemNotifications() {
       };
 
       const n = new Notification(titleText, notificationOptions);
+      activeNotifications.current.add(n);
+      n.onclose = () => { activeNotifications.current.delete(n); };
 
       n.onclick = () => {
         window.focus();
 
-        if (item.actionUrl) {
-          window.history.pushState({}, '', item.actionUrl);
+        const actionPath = notificationActionPath(item.actionUrl);
+        if (actionPath) {
+          window.history.pushState({}, '', actionPath);
           window.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
         }
 
@@ -158,20 +142,23 @@ export function useSystemNotifications() {
         flashTab(titleText);
       }
 
-      console.log('[SystemNotifications] Spawned desktop notification:', titleText);
     } catch (err) {
       console.error('[SystemNotifications] Notification constructor error:', err);
     }
   }, []);
 
   // ── Register Callback on Store ───────────────────────────────────────────
-  const callbackRef = useRef(sendSystemNotification);
-  callbackRef.current = sendSystemNotification;
-
   useEffect(() => {
-    setSystemNotifCallback((item: NotificationItem) => callbackRef.current(item));
-    return () => setSystemNotifCallback(null);
-  }, [setSystemNotifCallback]);
+    if (!register) return;
+    const notifications = activeNotifications.current;
+    setSystemNotifCallback(sendSystemNotification);
+    return () => {
+      setSystemNotifCallback(null);
+      notifications.forEach(notification => notification.close());
+      notifications.clear();
+      stopTitleFlash?.();
+    };
+  }, [register, sendSystemNotification, setSystemNotifCallback]);
 
   // ── Request Permission ───────────────────────────────────────────────────
   const requestPermission = useCallback(async (): Promise<NotificationPermission> => {
@@ -190,7 +177,7 @@ export function useSystemNotifications() {
   }, [setNotifPermission]);
 
   return {
-    permission: notifPermission,
+    permission,
     isSupported: typeof window !== 'undefined' && 'Notification' in window,
     requestPermission,
     sendSystemNotification,

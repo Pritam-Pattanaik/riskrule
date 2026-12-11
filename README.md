@@ -139,3 +139,38 @@ MIT License — see [LICENSE](LICENSE) for details.
 <div align="center">
 <em>Built with inspiration from Linear, Vercel, and TradingView.</em>
 </div>
+
+## Backend architecture
+
+RiskRule uses Onion Architecture for the organization session access decision. Other backend workflows use the existing route and service structure.
+
+| Responsibility | Organization session example |
+| --- | --- |
+| Presentation | Express middleware verifies the token, calls the session use case, and translates the decision into an HTTP response. |
+| Application | `server/src/application/organizationSession.ts` defines the membership data it needs and accepts a reader function. |
+| Domain | `server/src/domain/organizationEntitlements.ts` evaluates trial expiry, subscription expiry, suspension, and billing recovery. |
+| Infrastructure | `server/src/db/organizationMembership.ts` uses Prisma to read the membership and its assigned batches. |
+
+The middleware wires the Prisma reader into the use case. Domain rules can run with plain objects and an explicit date. The application can run with an in-memory membership reader. Existing route modules still contain database queries. When extracting another business decision, keep its data contract next to the use case and implement database access in an outer adapter.
+
+---
+
+## CRM Integration (`CRM_RISKRULE`)
+
+> Read **[DEVELOPER_GUIDE.md](./DEVELOPER_GUIDE.md)** for the full architecture, webhook events, read-only DB role (`crm_core_ro`), and env contract between `RiskRule_company` and `CRM_RISKRULE`.
+
+`RiskRule_company` (trader app, backend on `:3000`) connects to `CRM_RISKRULE` (internal support, sales & HR CRM on `:4317`) as two **isolated applications with separate Neon PostgreSQL databases**:
+
+```text
+RiskRule_company (:3000)                           CRM_RISKRULE (:4317)
+Neon DB: public schema (37 tables)                 Neon DB: riskrule_crm schema (57 tables)
+  ├─ emitCrmEvent() + /api/support  ──(HMAC)────▶    ├─ Webhook receiver & Support Tickets
+  ├─ /api/admin/*                   ◀─(REST)─────    ├─ Admin Bridge (plans & ticket replies)
+  └─ Read-only role: crm_core_ro    ◀─(SELECT)───    └─ Background Sync (USERS only, no admins)
+```
+
+### Developer Rules
+- **Never store CRM tables inside this project's Neon database** (`public` schema stays strictly for `RiskRule_company` via Prisma).
+- **Database bridge:** CRM only holds read-only `SELECT` access via PostgreSQL role `crm_core_ro` on 9 `public` tables (`users`, `payments`, `org_payments`, `organizations`, `organization_members`, `broker_connections`, `notifications`, `affiliate_payouts`, `trades`).
+- **Events & Support:** `server/src/services/crmWebhook.ts` (`emitCrmEvent`) and `server/src/routes/support.ts` (`/api/support`) push auth, broker, billing, payment, and support ticket events to `CRM_BASE_URL` signed with `RISKRULE_WEBHOOK_SECRET`.
+- **Separate keys:** Keep `JWT_SECRET`, `GROQ_API_KEY`, and `DATABASE_URL` separate from `CRM_RISKRULE`'s `.env`.

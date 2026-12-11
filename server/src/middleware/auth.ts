@@ -1,15 +1,27 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../db';
 import { verifyAccessToken } from '../lib/jwt';
+import { createOrganizationSessionCheck } from '../application/organizationSession';
+import { findSessionMembership } from '../db/organizationMembership';
+
+const checkOrganizationSession = createOrganizationSessionCheck(findSessionMembership);
 
 export interface AuthRequest extends Request {
   userId?: string;
+  authExpiresAt?: number;
   userRole?: string;
   userPlan?: string;
+  mustChangePassword?: boolean;
+  orgId?: string;
+  orgRole?: string;
+  orgStatus?: string;
+  orgLoginId?: string;
+  staffHidePnl?: boolean;
+  assignedBatchIds?: string[];
 }
 
 // Middleware to authenticate JWT
-export async function authenticate(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+async function authenticateSession(req: AuthRequest, res: Response, next: NextFunction, accountRecovery: boolean): Promise<void> {
   let token: string | undefined;
 
   const authHeader = req.headers.authorization;
@@ -17,9 +29,6 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
     token = authHeader.slice(7);
   } else if (req.cookies && req.cookies.token) {
     token = req.cookies.token;
-  } else if (req.query && req.query.token && req.path.includes('/stream')) {
-    // M-2 fix: Only accept query param tokens for SSE endpoints (EventSource can't send headers)
-    token = req.query.token as string;
   }
 
   if (!token) {
@@ -32,33 +41,73 @@ export async function authenticate(req: AuthRequest, res: Response, next: NextFu
     const decoded = verifyAccessToken(token);
 
     // Check token version for forced invalidation (v is always present, so this cannot be skipped)
-    const user = await prisma.user.findUnique({ where: { id: decoded.userId }, select: { id: true, role: true, plan: true, tokenVersion: true } });
+    const user = await prisma.user.findUnique({
+      where: { id: decoded.userId },
+      select: {
+        id: true, role: true, plan: true, tokenVersion: true, mustChangePassword: true,
+        orgMemberships: { take: 1, select: { id: true } },
+      },
+    });
     if (!user || decoded.v !== user.tokenVersion) {
       res.status(401).json({ error: 'Token invalidated' });
+      return;
+    }
+    if (!decoded.orgId && user.orgMemberships.length > 0) {
+      res.status(403).json({ error: 'Use your organization sign-in.', code: 'ORG_LOGIN_REQUIRED' });
       return;
     }
 
     req.userId = decoded.userId;
     req.userRole = user.role;
     req.userPlan = user.plan;
+    req.mustChangePassword = user.mustChangePassword;
+
+    if (decoded.orgId) {
+      const { membership, orgStatus, sessionCheck } = await checkOrganizationSession(decoded.orgId, user.id, accountRecovery);
+      if (!membership || !sessionCheck.allowed) {
+        res.status(403).json({
+          error: sessionCheck.reason || 'Organization access suspended or revoked',
+          ...(orgStatus === 'EXPIRED' ? { code: 'ORG_ACCESS_EXPIRED' } : {}),
+        });
+        return;
+      }
+
+      req.orgId = decoded.orgId;
+      req.orgRole = membership.role;
+      req.orgStatus = orgStatus;
+      req.orgLoginId = membership.orgLoginId;
+      req.staffHidePnl = membership.organization.staffHidePnl;
+      req.assignedBatchIds = membership.teacherBatches.map((b) => b.batchId);
+    }
+
+    if (req.mustChangePassword && !accountRecovery) {
+      res.status(403).json({ error: 'Change your password to continue.', code: 'PASSWORD_CHANGE_REQUIRED' });
+      return;
+    }
+
+    req.authExpiresAt = decoded.expiresAt;
     next();
   } catch (err) {
     res.status(401).json({ error: 'Invalid token' });
   }
 }
 
+export function authenticate(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+  return authenticateSession(req, res, next, false);
+}
+
+/** Allow only explicit account recovery endpoints to operate with a restricted organization session. */
+export function authenticateAccountRecovery(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+  return authenticateSession(req, res, next, true);
+}
+
 export function requireRoles(allowedRoles: string[]) {
-  return async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
-    try {
-      const user = await prisma.user.findUnique({ where: { id: req.userId! } });
-      if (!user || !allowedRoles.includes(user.role)) {
-        res.status(403).json({ error: 'Forbidden: Insufficient permissions' });
-        return;
-      }
-      req.userRole = user.role;
-      next();
-    } catch (err) {
-      res.status(500).json({ error: 'Internal server error' });
+  return (req: AuthRequest, res: Response, next: NextFunction): void => {
+    // The authentication middleware loads the current role from the database for this request.
+    if (!req.userId || !req.userRole || !allowedRoles.includes(req.userRole)) {
+      res.status(403).json({ error: 'Forbidden: Insufficient permissions' });
+      return;
     }
+    next();
   };
 }

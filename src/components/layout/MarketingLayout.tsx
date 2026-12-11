@@ -1,18 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { lazy, Suspense, useState, useEffect } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { Menu, X, ArrowRight } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { cn } from '../../lib/cn';
-import { motion, AnimatePresence } from 'framer-motion';
+import { normalizePagePath } from '../../lib/siteMetadata';
+import { preloadRouteChunks } from '../../lib/prefetch';
 import { Logo } from '../ui/Logo';
 import { useUIStore } from '../../stores/uiStore';
-import BetaModal from '../marketing/BetaModal';
-import ChatbotWidget from '../chatbot/ChatbotWidget';
+import { useCookieConsent } from '../cookies/cookieConsentContext';
 import { container, btnPrimary } from '../marketing/MarketingBits';
+
+const BetaModal = lazy(() => import('../marketing/BetaModal'));
+const ChatbotWidget = lazy(() => import('../chatbot/ChatbotWidget'));
 
 const navLinks = [
   { name: 'Workspace', path: '/workspace' },
   { name: 'Features', path: '/features' },
+  { name: 'Calculator', path: '/#calculator' },
   { name: 'AI coach', path: '/ai-coach' },
   { name: 'Pricing', path: '/pricing' },
   { name: 'FAQ', path: '/faq' },
@@ -32,6 +36,10 @@ const footerColumns = [
   {
     title: 'Resources',
     links: [
+      { name: 'Institute sign in', to: '/org/login' },
+      { name: 'Register an institute', to: '/org/signup' },
+      { name: 'Position size calculator', to: '/#calculator' },
+      { name: 'Risk and reward calculator', to: '/#risk-reward-calculator' },
       { name: 'FAQ', to: '/faq' },
       { name: 'Changelog', to: '/changelog' },
     ],
@@ -41,6 +49,7 @@ const footerColumns = [
     title: 'Legal',
     links: [
       { name: 'Privacy', to: '/privacy' },
+      { name: 'Cookie Policy', to: '/cookie-policy' },
       { name: 'Terms', to: '/terms' },
     ],
   },
@@ -53,18 +62,35 @@ export default function MarketingLayout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [pastHero, setPastHero] = useState(false);
+  const [chatbotReady, setChatbotReady] = useState(false);
   const location = useLocation();
-  const { token } = useAuthStore();
-  const { setBetaModalOpen } = useUIStore();
+  const { user } = useAuthStore();
+  const betaModalOpen = useUIStore(state => state.betaModalOpen);
+  const setBetaModalOpen = useUIStore(state => state.setBetaModalOpen);
+  const { bannerVisible, openSettings } = useCookieConsent();
+  const path = normalizePagePath(location.pathname);
+  const isLandingOrPricing = path === '/' || path === '/pricing';
+  const showMobileSignup = !user && pastHero && !mobileMenuOpen && !isLandingOrPricing && !bannerVisible
+    && !location.pathname.startsWith('/privacy') && !location.pathname.startsWith('/terms')
+    && !location.pathname.startsWith('/cookie-policy');
 
   useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 8);
-      setPastHero(window.scrollY > 720);
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const y = window.scrollY;
+      setScrolled(prev => (prev === (y > 8) ? prev : y > 8));
+      setPastHero(prev => (prev === (y > 720) ? prev : y > 720));
     };
-    handleScroll();
+    const handleScroll = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
     window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', handleScroll);
+    };
   }, []);
 
   useEffect(() => {
@@ -75,6 +101,19 @@ export default function MarketingLayout() {
     }
     setMobileMenuOpen(false);
   }, [location.pathname, location.hash]);
+
+  useEffect(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(() => setChatbotReady(true), { timeout: 1200 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => setChatbotReady(true), 600);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -93,7 +132,7 @@ export default function MarketingLayout() {
     location.pathname === path || location.pathname.startsWith(path + '/');
 
   return (
-    <div className="landing flex min-h-screen flex-col overflow-x-hidden bg-canvas text-primary">
+    <div className={cn('landing flex min-h-screen flex-col bg-canvas text-primary', path === '/' ? 'landing-home-route overflow-x-clip' : 'overflow-x-hidden')}>
       <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-md focus:bg-surface focus:px-4 focus:py-2">
         Skip to main content
       </a>
@@ -106,7 +145,7 @@ export default function MarketingLayout() {
             : 'border-transparent bg-canvas/60'
         )}
       >
-        <div className={cn(container, 'flex h-full items-center justify-between gap-6')}>
+        <div className={cn(container, 'flex h-full items-center justify-between gap-2 sm:gap-3')}>
           <Link to="/" className="shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label="RiskRule home">
             <Logo variant="full" size="md" />
           </Link>
@@ -116,6 +155,7 @@ export default function MarketingLayout() {
               <Link
                 key={link.path}
                 to={link.path}
+                onMouseEnter={() => preloadRouteChunks(link.path)}
                 aria-current={isActive(link.path) ? 'page' : undefined}
                 className={cn(
                   quietLink,
@@ -129,18 +169,21 @@ export default function MarketingLayout() {
             ))}
           </nav>
 
-          <div className="hidden shrink-0 items-center gap-2 sm:flex">
-            {token ? (
-              <Link to="/app" className={cn(btnPrimary, 'h-10 px-4 text-sm')}>Open app</Link>
-            ) : (
-              <>
-                <button onClick={() => setBetaModalOpen(true)} className={cn(quietLink, 'hidden px-3 py-2 xl:inline')}>
-                  Join the beta
-                </button>
-                <Link to="/login" className={cn(quietLink, 'px-3 py-2')}>Sign in</Link>
-                <Link to="/signup" className={cn(btnPrimary, 'h-10 px-4 text-sm')}>Start free</Link>
-              </>
-            )}
+          <div className="ml-auto flex shrink-0 items-center gap-1 lg:ml-0">
+            <Link to="/org/login" className={cn(quietLink, 'inline-flex min-h-11 items-center px-2 font-semibold text-accent lg:px-3')}>Institutes</Link>
+            <div className="hidden items-center gap-1 sm:flex">
+              {user ? (
+                <Link to="/app" className={cn(btnPrimary, 'h-10 px-4 text-sm')}>Open app</Link>
+              ) : (
+                <>
+                  {path !== '/' && <button onClick={() => setBetaModalOpen(true)} className={cn(quietLink, 'hidden px-3 py-2 2xl:inline')}>
+                    Join the beta
+                  </button>}
+                  <Link to="/login" onMouseEnter={() => preloadRouteChunks('/login')} className={cn(quietLink, 'px-3 py-2')}>Sign in</Link>
+                  <Link to="/signup" onMouseEnter={() => preloadRouteChunks('/signup')} className={cn(btnPrimary, 'h-10 px-4 text-sm')}>Start free</Link>
+                </>
+              )}
+            </div>
           </div>
 
           <button
@@ -155,19 +198,14 @@ export default function MarketingLayout() {
         </div>
       </header>
 
-      <AnimatePresence>
-        {mobileMenuOpen && (
-          <motion.div
-            id="mobile-navigation"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed inset-0 z-40 flex flex-col justify-between overflow-y-auto bg-canvas px-5 pb-10 pt-24 lg:hidden"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Navigation"
-          >
+      {mobileMenuOpen && (
+        <div
+          id="mobile-navigation"
+          className="fixed inset-0 z-40 flex animate-fade-in flex-col justify-between overflow-y-auto bg-canvas px-5 pb-10 pt-24 lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation"
+        >
             <nav className="flex flex-col" aria-label="Mobile">
               {navLinks.map(link => (
                 <Link
@@ -185,8 +223,13 @@ export default function MarketingLayout() {
               ))}
             </nav>
 
-            <div className="mt-10 flex flex-col gap-3">
-              {token ? (
+            <nav aria-label="Institute access" className="mt-6 flex flex-wrap justify-center gap-x-5">
+              <Link to="/org/login" className={cn(quietLink, 'inline-flex min-h-11 items-center text-accent')}>Institute sign in</Link>
+              <Link to="/org/signup" className={cn(quietLink, 'inline-flex min-h-11 items-center text-accent')}>Register an institute</Link>
+            </nav>
+
+            <div className="mt-5 flex flex-col gap-3">
+              {user ? (
                 <Link to="/app" onClick={() => setMobileMenuOpen(false)} className={cn(btnPrimary, 'w-full')}>
                   Open app
                 </Link>
@@ -207,9 +250,8 @@ export default function MarketingLayout() {
                 </>
               )}
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
 
       <main id="main-content" tabIndex={-1} className="mt-16 flex-1 scroll-mt-16 outline-none">
         <Outlet />
@@ -222,7 +264,7 @@ export default function MarketingLayout() {
             <p className="mt-4 max-w-xs text-sm leading-6 text-slate-400">
               The trading journal that checks every session against your own rules. Built for Indian traders.
             </p>
-            {!token && (
+            {!user && (
               <Link to="/signup" className="mt-6 inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--brand-green)] transition-colors ">
                 Start free <ArrowRight size={15} aria-hidden="true" />
               </Link>
@@ -235,11 +277,22 @@ export default function MarketingLayout() {
               <ul className="mt-4 flex flex-col gap-3">
                 {col.links.map(l => (
                   <li key={l.to}>
-                    <Link to={l.to} className="rounded-md text-sm text-slate-400 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--brand-green)]">
+                    <Link to={l.to} className="rounded-md text-sm text-slate-400 outline-none transition-colors hover:text-white focus-visible:ring-2 focus-visible:ring-[var(--brand-green)]">
                       {l.name}
                     </Link>
                   </li>
                 ))}
+                {col.title === 'Legal' && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={openSettings}
+                      className="rounded-md text-left text-sm text-slate-400 outline-none transition-colors hover:text-white focus-visible:ring-2 focus-visible:ring-[var(--brand-green)]"
+                    >
+                      Cookie Settings
+                    </button>
+                  </li>
+                )}
               </ul>
             </div>
           ))}
@@ -257,24 +310,24 @@ export default function MarketingLayout() {
       </footer>
 
       {/* Phones only: a persistent way to start once the hero has scrolled away. */}
-      <AnimatePresence>
-        {!token && pastHero && !mobileMenuOpen && !location.pathname.startsWith('/privacy') && !location.pathname.startsWith('/terms') && (
-          <motion.div
-            initial={{ y: 80, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: 80, opacity: 0 }}
-            transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-            className="fixed inset-x-0 bottom-0 z-30 border-t border-primary/10 bg-canvas/90 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur-xl sm:hidden"
-          >
-            <Link to="/signup" className={cn(btnPrimary, 'w-full')}>Start free</Link>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {showMobileSignup && (
+        <div
+          className="fixed inset-x-0 bottom-0 z-30 animate-fade-in border-t border-primary/10 bg-canvas/90 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur-xl sm:hidden"
+        >
+          <Link to="/signup" className={cn(btnPrimary, 'w-full')}>Start free</Link>
+        </div>
+      )}
 
-      <BetaModal />
-      <ChatbotWidget
-        liftOnMobile={!token && pastHero && !mobileMenuOpen && !location.pathname.startsWith('/privacy') && !location.pathname.startsWith('/terms')}
-      />
+      {betaModalOpen && (
+        <Suspense fallback={null}>
+          <BetaModal />
+        </Suspense>
+      )}
+      {chatbotReady && (
+        <Suspense fallback={null}>
+          <ChatbotWidget liftOnMobile={showMobileSignup} />
+        </Suspense>
+      )}
     </div>
   );
 }

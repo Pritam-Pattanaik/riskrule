@@ -15,7 +15,7 @@
 import * as cron from 'node-cron';
 
 import { logger } from '../../lib/logger';
-import { pipelineDb } from '../../db/pipeline';
+import { pipelineDb, formatShortDbError } from '../../db/pipeline';
 import { FLAGS, DIGEST_SCHEDULE, EDUCATIONAL_DISCLAIMER } from '../config';
 import { getAllWatchlistUsers } from './WatchlistFilter';
 import { createNotification } from '../../services/notificationService';
@@ -143,18 +143,18 @@ export function startDigestBuilder(): void {
   scheduledDigestTasks.push(
     cron.schedule(DIGEST_SCHEDULE.PRE_MARKET_CRON, () => {
       buildDigest('PRE_MARKET').catch(err =>
-        logger.error(`[DigestBuilder] PRE_MARKET failed: ${err.message}`)
+        logger.error(`[DigestBuilder] PRE_MARKET failed: ${formatShortDbError(err)}`)
       );
-    })
+    }, { timezone: DIGEST_SCHEDULE.TIME_ZONE })
   );
 
   // EOD digest: 4:00 PM IST (10:30 UTC Mon–Fri)
   scheduledDigestTasks.push(
     cron.schedule(DIGEST_SCHEDULE.EOD_CRON, () => {
       buildDigest('EOD').catch(err =>
-        logger.error(`[DigestBuilder] EOD failed: ${err.message}`)
+        logger.error(`[DigestBuilder] EOD failed: ${formatShortDbError(err)}`)
       );
-    })
+    }, { timezone: DIGEST_SCHEDULE.TIME_ZONE })
   );
 
   logger.info('[DigestBuilder] Scheduled pre-market (7:30 AM IST) + EOD (4:00 PM IST) digests');

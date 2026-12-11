@@ -16,6 +16,7 @@
  */
 
 import { MarketQuote } from './types';
+import { LRUCache } from 'lru-cache';
 import { redis, cache } from '../lib/redis';
 import { logger } from '../lib/logger';
 import { YahooFinanceProvider } from './providers/YahooFinanceProvider';
@@ -61,17 +62,15 @@ interface StaleEntry<T> {
   timestamp: number;
 }
 
-const staleCache = new Map<string, StaleEntry<any>>();
 const STALE_MAX_AGE_MS = 24 * 60 * 60_000; // serve stale data for up to 24 hours during temporary API outages
+const staleCache = new LRUCache<string, StaleEntry<any>>({
+  max: 500,
+  ttl: STALE_MAX_AGE_MS,
+});
 
 function getStale<T>(key: string): T | null {
   const entry = staleCache.get(key);
-  if (!entry) return null;
-  if (Date.now() - entry.timestamp > STALE_MAX_AGE_MS) {
-    staleCache.delete(key);
-    return null;
-  }
-  return entry.data as T;
+  return entry ? (entry.data as T) : null;
 }
 
 function setStale<T>(key: string, data: T): void {
@@ -112,6 +111,16 @@ class MarketDataService {
   private providers: IMarketProvider[];
   private activeProvider: ProviderName = 'yahoo';
   private lastProviderSwitch: number = 0;
+  private lastLogAt = new Map<string, number>();
+
+  private logThrottled(key: string, level: 'warn' | 'error', message: string, cooldownMs = 5 * 60_000): void {
+    const now = Date.now();
+    const prev = this.lastLogAt.get(key) ?? 0;
+    if (now - prev >= cooldownMs) {
+      this.lastLogAt.set(key, now);
+      logger[level](message);
+    }
+  }
 
   constructor() {
     this.providers = [
@@ -127,7 +136,7 @@ class MarketDataService {
   private async fetchQuotesFromProviders(symbols: SymbolDefinition[]): Promise<MarketQuote[]> {
     for (const provider of this.providers) {
       if (!provider.isHealthy()) {
-        logger.warn(`[MarketDataService] Provider '${provider.name}' unhealthy — skipping`);
+        this.logThrottled(`unhealthy:${provider.name}`, 'warn', `[MarketDataService] Provider '${provider.name}' unhealthy — cooling down`);
         continue;
       }
 
@@ -142,7 +151,7 @@ class MarketDataService {
       }
     }
 
-    logger.error('[MarketDataService] ALL providers failed — returning empty quotes');
+    this.logThrottled('all-quotes-failed', 'warn', '[MarketDataService] Live quote providers unavailable — serving stale cache where available');
     return [];
   }
 
@@ -196,7 +205,6 @@ class MarketDataService {
       // 3. All providers failed — serve stale data rather than empty
       const stale = getStale<MarketQuote[]>(cacheKey);
       if (stale && stale.length > 0) {
-        logger.warn('[MarketDataService] Serving stale quote data (all providers temporarily failed)');
         return stale;
       }
 
@@ -257,7 +265,6 @@ class MarketDataService {
       // Stale fallback
       const stale = getStale<SectorQuote[]>(cacheKey);
       if (stale && stale.length > 0) {
-        logger.warn('[MarketDataService] Serving stale sector data');
         return stale;
       }
 

@@ -79,7 +79,7 @@ async function fetchPublicAIReply(
   pathname: string,
 ): Promise<string | null> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), 9500);
 
   const payload = {
     message,

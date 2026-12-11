@@ -1,11 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Shield, AlertTriangle, LogOut, Trash2, RefreshCw, BookOpen,
+  Shield, LogOut, Trash2, RefreshCw, BookOpen, AlertTriangle,
   Check, Key, Link2, User, Target, ChevronDown, Lock, Download,
-  Zap, Bell, Sparkles, Server, Cpu, Clock, Plus, Search, Star,
-  ListChecks, FileText, CheckCircle2, Info, X, Compass, Lightbulb, Eye,
-  CreditCard, Crown, Loader2
+  Bell, Sparkles, Server, Cpu, Clock, Plus, Search, Star,
+  ListChecks, FileText, CheckCircle2, Info, X, Compass, Lightbulb, Eye
 } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { useAuthStore } from '../stores/authStore';
@@ -15,10 +14,7 @@ import { useTradeStore } from '../stores/tradeStore';
 import { api } from '../lib/api';
 import { notify } from '../lib/notify';
 import { cn } from '../lib/cn';
-import { usePaymentStore } from '../stores/paymentStore';
-import { useRazorpayCheckout } from '../hooks/useRazorpayCheckout';
-import { toast } from 'sonner';
-import { motion, AnimatePresence } from 'framer-motion';
+import { AnimatePresence } from 'framer-motion';
 import { AnimatedTabs } from '../components/ui/Motion';
 import { BrokerHealthCard } from '../components/settings/brokers/BrokerHealthCard';
 import { BrokerConnectionWizard } from '../components/settings/brokers/BrokerConnectionWizard';
@@ -27,16 +23,17 @@ import { PREBUILT_RULES, PREBUILT_RULE_CATEGORIES, PrebuiltRule } from '../const
 import { RuleDetailModal } from '../components/settings/RuleDetailModal';
 import { VoiceSettingsTab } from '../components/settings/VoiceSettingsTab';
 import AppearanceSettings from '../components/settings/AppearanceSettings';
+import PlanUpgradeSection from '../components/billing/PlanUpgradeSection';
 
 const NotificationSettings = React.lazy(() => import('../components/settings/NotificationSettings'));
 
 const INSTRUMENTS = ['CE', 'PE', 'FUT', 'EQ'];
 const MARKETS = ['F&O', 'NSE', 'BSE', 'MCX'];
-const VALID_TABS = ['brokers', 'rules', 'appearance', 'voice', 'notifications', 'profile', 'security'] as const;
+const VALID_TABS = ['brokers', 'rules', 'appearance', 'voice', 'notifications', 'billing', 'profile', 'security'] as const;
 
 export default function Settings() {
-  const { profile, signOut, updateProfile, deleteAccount } = useAuthStore();
-  const { connections, fetchConnections, removeConnection, syncConnection, syncingBrokers, updateToken, isLoading: brokersLoading } = useBrokerStore();
+  const { profile, signOut, updateProfile, deleteAccount, changePassword } = useAuthStore();
+  const { connections, fetchConnections, removeConnection, syncConnection, syncingBrokers, updateToken, isLoading: brokersLoading, error: brokersError } = useBrokerStore();
   const { rules, fetchRules, saveRules } = useTradingRulesStore();
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -56,8 +53,6 @@ export default function Settings() {
   const [maxLossPerTrade, setMaxLossPerTrade] = useState<string>(rules?.maxLossPerTrade?.toString() || '750');
   const [allowedInstruments, setAllowedInstruments] = useState<string[]>(rules?.allowedInstruments || ['CE', 'PE', 'FUT']);
   const [allowedMarkets, setAllowedMarkets] = useState<string[]>(rules?.allowedMarkets || ['F&O', 'NSE']);
-  const [killSwitchEnabled, setKillSwitchEnabled] = useState<boolean>(rules?.killSwitchEnabled || false);
-  const [syncCadence, setSyncCadence] = useState<string>(rules?.syncCadence || 'PERIODIC_15M');
   const [rulesDescription, setRulesDescription] = useState<string>(rules?.description || '');
   const [customRulesList, setCustomRulesList] = useState<string[]>(rules?.customRules || []);
   const [selectedRuleCategory, setSelectedRuleCategory] = useState<string>('all');
@@ -77,8 +72,6 @@ export default function Settings() {
       setMaxLossPerTrade(rules.maxLossPerTrade?.toString() || '');
       setAllowedInstruments(rules.allowedInstruments || []);
       setAllowedMarkets(rules.allowedMarkets || []);
-      setKillSwitchEnabled(rules.killSwitchEnabled || false);
-      setSyncCadence(rules.syncCadence || 'PERIODIC_15M');
       setRulesDescription(rules.description || '');
       setCustomRulesList(Array.isArray(rules.customRules) ? rules.customRules : []);
     }
@@ -91,6 +84,12 @@ export default function Settings() {
   const [timezone, setTimezone] = useState(profile?.timezone || 'Asia/Kolkata');
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+
+  // Security password update state
+  const [currentPwd, setCurrentPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [isUpdatingPwd, setIsUpdatingPwd] = useState(false);
 
   useEffect(() => {
     if (profile) {
@@ -191,8 +190,6 @@ export default function Settings() {
       maxLossPerTrade: maxLossPerTrade ? parseFloat(maxLossPerTrade) : null,
       allowedInstruments: allowedInstruments.length ? allowedInstruments : null,
       allowedMarkets: allowedMarkets.length ? allowedMarkets : null,
-      killSwitchEnabled: killSwitchEnabled,
-      syncCadence: syncCadence as any,
       description: rulesDescription || null,
       customRules: customRulesList,
     });
@@ -208,7 +205,7 @@ export default function Settings() {
   // broker param is always the broker NAME (e.g. 'dhan'), never the UUID.
   // The sync, disconnect, and token-update routes all expect /api/brokers/:brokerName.
   const handleBrokerSync = async (broker: string, fullSync = false) => {
-    const { error, count, needsReauth } = await syncConnection(broker, fullSync);
+    const { error, count, needsReauth, alreadySyncing } = await syncConnection(broker, fullSync);
     if (needsReauth) {
       // Resolve the display name from the registry — never hardcode a broker name here.
       const provider = getBrokerProvider(broker);
@@ -221,6 +218,8 @@ export default function Settings() {
       } else {
         notify.warning(`${brokerName} session expired. The server will attempt automatic re-authentication.`);
       }
+    } else if (alreadySyncing) {
+      notify.info('A trade import is already running.');
     } else if (error) {
       notify.error(`Sync failed: ${error}`);
     } else {
@@ -243,13 +242,13 @@ export default function Settings() {
   };
 
   const handleDownloadLedgerArchive = (format: 'json' | 'csv') => {
-    notify.success(`Exporting encrypted ${format.toUpperCase()} trade ledger & AI evaluation memory...`);
+    notify.success(`Exporting ${format.toUpperCase()} trade ledger & AI evaluation memory...`);
     const trades = useTradeStore.getState().trades || [];
     const realExport = {
       timestamp: new Date().toISOString(),
       account: profile?.email || 'trader@RiskRule.in',
       connectionsCount: connections.length,
-      riskRules: { maxDailyLoss, maxLossPerTrade, killSwitchEnabled },
+      riskRules: { maxDailyLoss, maxLossPerTrade },
       executionsCount: trades.length,
       executions: trades.map(t => ({
         id: t.id,
@@ -299,28 +298,29 @@ export default function Settings() {
     { id: 'appearance', label: 'Appearance' },
     { id: 'voice', label: 'Voice' },
     { id: 'notifications', label: 'Notifications' },
+    { id: 'billing', label: 'Plans & Billing' },
     { id: 'profile', label: 'Profile' },
     { id: 'security', label: 'Security' },
   ];
 
 
   return (
-    <div className="pb-16 space-y-8 font-sans animate-fadeIn">
+    <div className="space-y-6 font-sans">
       
       {/* Institutional Page Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border pb-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
 
-          <h1 className="font-display text-3xl font-black text-primary tracking-tight">Settings</h1>
-          <p className="text-sm text-tertiary mt-1 max-w-2xl leading-relaxed">
-            Manage broker connections, trading rules, appearance, notifications and account details.
+          <h1 className="text-3xl font-semibold text-primary">Settings</h1>
+          <p className="desk-description">
+            Manage your connections, trading rules, and workspace preferences.
           </p>
         </div>
         
         {activeTab === 'brokers' && (
           <Button
             onClick={() => setWizardOpen(true)}
-            className="h-12 px-6 font-bold text-sm shadow-iris shrink-0 gap-2"
+            className="shrink-0"
           >
             <Link2 size={16} /> Connect broker
           </Button>
@@ -328,7 +328,7 @@ export default function Settings() {
       </div>
 
       {/* Horizontal Pill Tabs Workspace Architecture */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b border-border-subtle scrollbar-none">
+      <div role="group" aria-label="Settings sections" className="flex items-center gap-1 overflow-x-auto border-b border-border pb-2">
         {tabs.map(tab => {
           const isActive = activeTab === tab.id;
           return (
@@ -336,27 +336,17 @@ export default function Settings() {
               key={tab.id}
               aria-pressed={isActive} onClick={() => setSearchParams({tab: tab.id})}
               className={cn(
-                'relative px-5 py-3 rounded-2xl font-bold text-[13px] transition-all duration-200 shrink-0 select-none flex items-center gap-2',
+                'flex min-h-11 shrink-0 items-center gap-2 rounded-lg border px-3 text-sm font-medium transition-colors',
                 isActive
-                  ? 'text-primary bg-surface-2 shadow-sm border border-border/80'
-                  : 'text-tertiary hover:text-secondary hover:bg-surface-1/60 border border-transparent'
+                  ? 'border-border bg-surface-2 text-primary'
+                  : 'border-transparent text-secondary hover:bg-surface-1 hover:text-primary'
               )}
             >
               <span>{tab.label}</span>
               {tab.count !== undefined && (
-                <span className={cn(
-                  'px-2 py-0.5 rounded-full text-[10px] font-mono font-bold',
-                  isActive ? 'bg-iris text-white' : 'bg-surface-1 text-muted border border-border'
-                )}>
+                <span className="text-xs tabular-nums text-secondary">
                   {tab.count}
                 </span>
-              )}
-              {isActive && (
-                <motion.div
-                  layoutId="settings-tab"
-                  className="absolute bottom-0 left-3 right-3 h-[2px] bg-iris rounded-full shadow-[0_0_10px_rgba(var(--color-iris),0.8)]"
-                  transition={{ type: "spring", stiffness: 400, damping: 30 }}
-                />
               )}
             </button>
           );
@@ -371,9 +361,32 @@ export default function Settings() {
           
           {/* Broker Connections Directory */}
           <div className="space-y-4">
+            {brokersError && connections.length > 0 && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger/5 px-4 py-3 text-sm text-danger">
+                <span>{brokersError}</span>
+                <Button variant="secondary" size="sm" onClick={() => fetchConnections()} className="gap-1.5">
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Retry
+                </Button>
+              </div>
+            )}
             {brokersLoading ? (
               <div className="p-12 text-center text-tertiary font-mono text-sm animate-pulse">
                 Auditing institutional broker vaults...
+              </div>
+            ) : brokersError && connections.length === 0 ? (
+              <div role="alert" className="p-8 rounded-3xl border border-danger/30 bg-danger/5 text-center space-y-4">
+                <div className="w-12 h-12 rounded-2xl bg-danger/10 border border-danger/20 text-danger flex items-center justify-center mx-auto">
+                  <AlertTriangle size={24} aria-hidden="true" />
+                </div>
+                <div className="max-w-md mx-auto space-y-1">
+                  <h4 className="font-display font-bold text-base text-primary">Unable to Load Broker Connections</h4>
+                  <p className="text-xs text-secondary leading-relaxed">{brokersError}</p>
+                </div>
+                <Button variant="secondary" onClick={() => fetchConnections()} className="gap-2">
+                  <RefreshCw size={15} aria-hidden="true" />
+                  Retry
+                </Button>
               </div>
             ) : connections.length > 0 ? (
               <div className="grid grid-cols-1 gap-5">
@@ -408,65 +421,10 @@ export default function Settings() {
         </div>
       )}
 
-      {/* TAB 2: RISK & DISCIPLINE RULES (WITH PROP KILL-SWITCH & 36+ PRE-BUILT RULES) */}
+      {/* TAB 2: RISK & DISCIPLINE RULES */}
       {activeTab === 'rules' && (
         <div className="space-y-6 animate-fadeIn">
           
-          {/* Emergency Prop-Trading Kill-Switch Card */}
-          <div className={cn(
-            'p-6 rounded-3xl border transition-all duration-300 shadow-lg',
-            killSwitchEnabled 
-              ? 'bg-gradient-to-r from-danger/15 via-surface-1 to-surface-1 border-danger/40 ring-1 ring-danger/30' 
-              : 'bg-surface-1 border-border'
-          )}>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-              <div className="flex items-start gap-4">
-                <div className={cn(
-                  'w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 border shadow-md',
-                  killSwitchEnabled ? 'bg-danger text-white border-danger font-black' : 'bg-surface-2 text-tertiary border-border'
-                )}>
-                  <AlertTriangle size={24} className={killSwitchEnabled ? 'animate-bounce' : ''} />
-                </div>
-                <div className="space-y-1 max-w-xl">
-                  <div className="flex items-center gap-2">
-                    <h4 className="font-display font-bold text-lg text-primary">Emergency Prop-Trading Kill-Switch</h4>
-                    <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-danger/10 text-danger border border-danger/25">
-                      INSTITUTIONAL GUARD
-                    </span>
-                  </div>
-                  <p className="text-xs text-tertiary leading-relaxed">
-                    When enabled, breaching your Daily Maximum Loss threshold automatically triggers a mandatory 24-hour application cool-off lock, halting impulsive revenge trading and AI override entries.
-                  </p>
-                </div>
-              </div>
-
-              {/* Master Toggle Switch */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (!killSwitchEnabled) {
-                    if (window.confirm("Activate Emergency Prop-Trading Kill-Switch? Reaching Max Daily Loss will lock manual override order creation for 24 hours to enforce emotional reset.")) {
-                      setKillSwitchEnabled(true);
-                    }
-                  } else {
-                    setKillSwitchEnabled(false);
-                  }
-                }}
-                className={cn(
-                  'w-16 h-9 rounded-full transition-colors duration-200 focus:outline-none p-1 shrink-0 shadow-inner relative',
-                  killSwitchEnabled ? 'bg-danger' : 'bg-surface-3 border border-border'
-                )}
-              >
-                <div className={cn(
-                  'w-7 h-7 rounded-full bg-white shadow-md transform transition-transform duration-200 flex items-center justify-center text-[10px] font-bold',
-                  killSwitchEnabled ? 'translate-x-7 text-danger' : 'translate-x-0 text-tertiary'
-                )}>
-                  {killSwitchEnabled ? 'ON' : 'OFF'}
-                </div>
-              </button>
-            </div>
-          </div>
-
           {/* SECTION 1: TRADING MANIFESTO & DISCIPLINE PHILOSOPHY (DESCRIPTION) */}
           <div className="card p-7 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border pb-4">
@@ -784,10 +742,10 @@ export default function Settings() {
           <div className="card p-7 space-y-6">
             <div>
               <h4 className="font-display font-bold text-base text-primary">Session Windows & Quantitative Thresholds</h4>
-              <p className="text-xs text-tertiary mt-0.5">Configure your active NSE trading session hours, maximum loss limits, and automated background polling cadence.</p>
+              <p className="text-xs text-tertiary mt-0.5">Set your trading hours and loss limits for session review.</p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="text-[11px] font-bold uppercase tracking-widest text-tertiary mb-1.5 block">Session Start (IST)</label>
                 <input type="time" value={windowStart} onChange={e => setWindowStart(e.target.value)} className={inputCls} />
@@ -795,15 +753,6 @@ export default function Settings() {
               <div>
                 <label className="text-[11px] font-bold uppercase tracking-widest text-tertiary mb-1.5 block">Session End (IST)</label>
                 <input type="time" value={windowEnd} onChange={e => setWindowEnd(e.target.value)} className={inputCls} />
-              </div>
-              <div>
-                <label className="text-[11px] font-bold uppercase tracking-widest text-tertiary mb-1.5 block">Automated Sync Cadence</label>
-                <select value={syncCadence} onChange={e => setSyncCadence(e.target.value)} className={cn(inputCls, 'appearance-none cursor-pointer text-xs font-sans')}>
-                  <option value="STREAMING_REALTIME">⚡ Real-Time WebSockets (9:15-15:30)</option>
-                  <option value="PERIODIC_15M">🕒 Periodic Interval (Every 15 mins)</option>
-                  <option value="EOD_CLOSE">🌆 Post-Market Close (16:00 IST)</option>
-                  <option value="MANUAL">🔒 Manual Sync Only</option>
-                </select>
               </div>
             </div>
 
@@ -898,12 +847,19 @@ export default function Settings() {
         </React.Suspense>
       )}
 
+      {/* TAB: PLANS & BILLING */}
+      {activeTab === 'billing' && (
+        <div className="space-y-6 animate-fadeIn">
+          <PlanUpgradeSection />
+        </div>
+      )}
+
       {/* TAB 3: PROFILE & WORKSPACE PREFERENCES */}
       {activeTab === 'profile' && (
         <div className="space-y-6 animate-fadeIn">
 
           {/* ── Subscription Management Card ── */}
-          <SubscriptionCard />
+          <PlanUpgradeSection showPaymentHistory={false} />
 
         <div className="card p-7 space-y-6">
           <div className="flex items-center gap-5 pb-6 border-b border-border">
@@ -916,7 +872,7 @@ export default function Settings() {
             </div>
             <div>
               <h4 className="font-display font-bold text-lg text-primary">{profileName || 'Principal Trader'}</h4>
-              <p className="text-xs font-mono text-tertiary">{profile?.email || 'trader@RiskRule.in'} • Tier 1 Institutional Subscription</p>
+              <p className="text-xs font-mono text-tertiary">{profile?.email || 'trader@RiskRule.in'} • {profile?.plan || 'FREE'} Plan</p>
             </div>
           </div>
 
@@ -1009,6 +965,91 @@ export default function Settings() {
       {/* TAB 4: SECURITY & DATA VAULT */}
       {activeTab === 'security' && (
         <div className="space-y-6 animate-fadeIn">
+          {/* Update Account Password Card */}
+          <div className="card p-6 space-y-5">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-accent/15 text-accent flex items-center justify-center shrink-0">
+                <Key size={20} />
+              </div>
+              <div>
+                <h4 className="font-display font-bold text-base text-primary">Update Account Password</h4>
+                <p className="text-xs text-tertiary">Change your current password to keep your workspace secure</p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (isUpdatingPwd) return;
+                if (!currentPwd || !newPwd || newPwd !== confirmPwd) {
+                  notify.error('Please check all password fields and ensure new passwords match.');
+                  return;
+                }
+                setIsUpdatingPwd(true);
+                try {
+                  const { error } = await changePassword(currentPwd, newPwd);
+                  if (error) throw new Error(error);
+                  setCurrentPwd('');
+                  setNewPwd('');
+                  setConfirmPwd('');
+                  notify.success('Password updated successfully.');
+                } catch (err: any) {
+                  notify.error(err.message || 'Failed to update password.');
+                } finally {
+                  setIsUpdatingPwd(false);
+                }
+              }}
+              className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end"
+            >
+              <div>
+                <label className="text-[11px] font-bold uppercase tracking-widest text-tertiary mb-1.5 block">Current Password</label>
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={currentPwd}
+                  onChange={e => setCurrentPwd(e.target.value)}
+                  placeholder="Enter current password"
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-bold uppercase tracking-widest text-tertiary mb-1.5 block">New Password</label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={newPwd}
+                  onChange={e => setNewPwd(e.target.value)}
+                  placeholder="8+ chars, 1 uppercase, 1 number"
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-bold uppercase tracking-widest text-tertiary mb-1.5 block">Confirm New Password</label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirmPwd}
+                  onChange={e => setConfirmPwd(e.target.value)}
+                  placeholder="Re-enter new password"
+                  className={inputCls}
+                />
+              </div>
+              <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-3 pt-1">
+                <p className="text-xs text-tertiary">
+                  Password must be 8+ characters with at least 1 uppercase letter and 1 number. Updating rotates active session tokens.
+                </p>
+                <Button
+                  type="submit"
+                  isLoading={isUpdatingPwd}
+                  disabled={isUpdatingPwd || !currentPwd || newPwd.length < 8 || !/[A-Z]/.test(newPwd) || !/[0-9]/.test(newPwd) || newPwd !== confirmPwd}
+                  className="h-10 px-6 font-bold text-xs"
+                >
+                  {!isUpdatingPwd && 'Update Password'}
+                </Button>
+              </div>
+            </form>
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             
             {/* Cryptographic Cloud Security Card */}
@@ -1061,133 +1102,6 @@ export default function Settings() {
 
       {/* Guided Connection Wizard Modal */}
       <BrokerConnectionWizard isOpen={wizardOpen} onClose={() => setWizardOpen(false)} />
-    </div>
-  );
-}
-
-// ─── Subscription Management Card (used in Profile tab) ─────────────────────
-function SubscriptionCard() {
-  const { currentPlan, subscription, loading, fetchStatus, cancelSubscription } = usePaymentStore();
-  const [isCancelling, setIsCancelling] = React.useState(false);
-  const navigate = React.useCallback(() => {}, []);
-
-  const { openCheckout, isLoading: isCheckoutLoading } = useRazorpayCheckout({
-    onSuccess: (plan) => {
-      toast.success(`Upgraded to ${plan}! 🚀`, { description: 'Your plan is now active.' });
-      useAuthStore.getState().initialize();
-      fetchStatus();
-    },
-    onFailure: (error) => {
-      if (error !== 'Payment cancelled') {
-        toast.error('Payment Failed', { description: error });
-      }
-    },
-  });
-
-  React.useEffect(() => { fetchStatus(); }, [fetchStatus]);
-
-  const handleCancel = async () => {
-    if (!window.confirm('Are you sure you want to cancel your subscription? You will be downgraded to the Free plan.')) return;
-    setIsCancelling(true);
-    const result = await cancelSubscription();
-    setIsCancelling(false);
-    if (result.success) {
-      toast.success('Subscription cancelled', { description: 'You have been moved to the Free plan.' });
-      useAuthStore.getState().initialize();
-    } else {
-      toast.error(result.error || 'Failed to cancel subscription');
-    }
-  };
-
-  const planBadge = currentPlan === 'FREE'
-    ? { label: 'FREE', bg: 'bg-surface-2 text-secondary border-border' }
-    : currentPlan === 'PRO'
-    ? { label: 'PRO', bg: 'bg-iris/15 text-iris border-iris/30' }
-    : { label: 'ELITE', bg: 'bg-gold/15 text-amber-400 border-amber-400/30' };
-
-  return (
-    <div className="card p-7 space-y-5">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-iris/15 text-iris flex items-center justify-center shrink-0">
-            <CreditCard size={20} />
-          </div>
-          <div>
-            <h4 className="font-display font-bold text-base text-primary">Subscription & Billing</h4>
-            <p className="text-xs text-tertiary">Manage your current plan and billing preferences</p>
-          </div>
-        </div>
-        <span className={`px-3 py-1 rounded-full text-[11px] font-mono-stat font-extrabold uppercase tracking-wider border ${planBadge.bg}`}>
-          {planBadge.label}
-        </span>
-      </div>
-
-      {currentPlan === 'FREE' ? (
-        <div className="p-5 rounded-2xl bg-surface-0 border border-border space-y-4">
-          <div className="flex items-start gap-3">
-            <Crown size={18} className="text-amber-400 mt-0.5 shrink-0" />
-            <div>
-              <p className="text-sm font-bold text-primary">Upgrade to unlock all features</p>
-              <p className="text-xs text-secondary mt-1 leading-relaxed">
-                Get unlimited trade syncs, AI Behavioral Coach, automated lockouts, voice guidance, and more.
-              </p>
-            </div>
-          </div>
-          <div className="flex gap-3">
-            <button
-              onClick={() => openCheckout('PRO', 'annual')}
-              disabled={isCheckoutLoading}
-              className="flex-1 h-10 rounded-xl bg-gradient-to-r from-accent to-iris text-white text-xs font-bold flex items-center justify-center gap-2 hover:opacity-95 transition-all cursor-pointer disabled:opacity-60 shadow-md shadow-iris/20"
-            >
-              {isCheckoutLoading ? <Loader2 size={14} className="animate-spin" /> : <Zap size={14} />}
-              Upgrade to PRO
-            </button>
-            <button
-              onClick={() => openCheckout('ELITE', 'annual')}
-              disabled={isCheckoutLoading}
-              className="flex-1 h-10 rounded-xl bg-surface-2 border border-border text-primary text-xs font-bold flex items-center justify-center gap-2 hover:bg-surface-elevated transition-all cursor-pointer disabled:opacity-60"
-            >
-              Launch ELITE
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="p-5 rounded-2xl bg-surface-0 border border-border space-y-4">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <div>
-              <span className="text-[10px] font-mono-stat text-tertiary uppercase">Current Plan</span>
-              <p className="text-sm font-bold text-primary mt-1">{currentPlan}</p>
-            </div>
-            <div>
-              <span className="text-[10px] font-mono-stat text-tertiary uppercase">Billing Cycle</span>
-              <p className="text-sm font-bold text-primary mt-1 capitalize">{subscription?.billingCycle || '—'}</p>
-            </div>
-            <div>
-              <span className="text-[10px] font-mono-stat text-tertiary uppercase">Status</span>
-              <p className={`text-sm font-bold mt-1 capitalize ${subscription?.status === 'active' ? 'text-success' : 'text-secondary'}`}>
-                {subscription?.status || 'Active'}
-              </p>
-            </div>
-            <div>
-              <span className="text-[10px] font-mono-stat text-tertiary uppercase">Renews On</span>
-              <p className="text-sm font-bold text-primary mt-1">
-                {subscription?.currentPeriodEnd
-                  ? new Date(subscription.currentPeriodEnd).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
-                  : '—'}
-              </p>
-            </div>
-          </div>
-          <div className="flex gap-3 pt-2 border-t border-border/50">
-            <button
-              onClick={handleCancel}
-              disabled={isCancelling}
-              className="h-9 px-4 rounded-xl bg-surface-2 border border-border text-xs font-semibold text-secondary hover:text-primary hover:bg-surface-elevated transition-all cursor-pointer disabled:opacity-50"
-            >
-              {isCancelling ? 'Cancelling...' : 'Cancel Subscription'}
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -133,6 +133,19 @@ The AI Coach dynamically adjusts system prompts based on 12 trading modes:
 
 ---
 
+### Lunar conversation shortcuts
+
+Open **Commands** in the composer or type **/**. These shortcuts fill an editable draft for review before sending.
+
+| Command | What Lunar reviews |
+|---|---|
+| `/review-trades` | Recent closed trades in the active workspace, including the dates and number of trades in the sample |
+| `/plan-trade` | A checklist based on saved risk rules and the trader's stated setup |
+| `/review-last-trade` | The most recent closed trade in the workspace sample |
+| `/compare-setups` | Recorded strategy results and the sample size for each |
+
+Older slash commands continue to send when selected. Weekly and monthly reports use the deep tier, and daily reports use the fast tier. A stream can switch models before it emits content. If it fails after output begins, Lunar reports the interruption and keeps any previously saved reply.
+
 ## 5. Context Window & Token Budgeting
 
 Target: **< 8,000 tokens** per request (< 6% of Groq's 131k window) to guarantee sub-500ms TTFB:

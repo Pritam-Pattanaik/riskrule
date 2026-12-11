@@ -251,6 +251,6 @@ export interface FlowNarrativeData {
   observations: string[];
   watchPoints: string[];
   uncertainty?: string;
-  source: 'groq' | 'template';
+  source: 'groq' | 'nemotron' | 'ai' | 'template';
   generatedAt: string;
 }
