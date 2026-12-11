@@ -111,11 +111,12 @@ export class NemotronProvider implements AIProvider {
     }
   }
 
-  private async postChatCompletions(
+  private async postChatCompletions<T>(
     body: Record<string, unknown>,
-    externalSignal?: AbortSignal,
-    timeoutMs = 45_000,
-  ): Promise<Response> {
+    consume: (response: Response) => Promise<T>,
+    externalSignal: AbortSignal | undefined,
+    timeoutMs: number,
+  ): Promise<T> {
     const apiKey = this.getApiKey();
     if (!apiKey) {
       throw new Error('NEMOTRON_API_KEY is missing. Cannot call Nemotron API.');
@@ -126,6 +127,7 @@ export class NemotronProvider implements AIProvider {
 
     const { signal, cleanup } = createCombinedSignal(externalSignal, timeoutMs);
     try {
+      signal.throwIfAborted();
       const response = await fetch(`${this.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
@@ -138,6 +140,7 @@ export class NemotronProvider implements AIProvider {
 
       if (!response.ok) {
         const errorText = await response.text().catch(() => '');
+        signal.throwIfAborted();
         logger.error(`[NemotronProvider] NVIDIA API Error ${response.status}: ${errorText.slice(0, 300)}`);
         if (response.status === 429 || response.status >= 500) {
           this.recordFailure(response.status);
@@ -147,10 +150,12 @@ export class NemotronProvider implements AIProvider {
         throw err;
       }
 
+      const result = await consume(response);
+      signal.throwIfAborted();
       this.recordSuccess();
-      return response;
+      return result;
     } catch (err: any) {
-      if (err?.name !== 'AbortError' && !err?.status) {
+      if (!externalSignal?.aborted && err?.name !== 'AbortError' && !err?.status) {
         this.recordFailure();
       }
       throw err;
@@ -163,6 +168,7 @@ export class NemotronProvider implements AIProvider {
     tier: 'fast' | 'deep',
     externalSignal: AbortSignal | undefined,
     runner: (model: string) => Promise<T>,
+    canRetry: () => boolean = () => true,
   ): Promise<T> {
     const models = this.getModelsForTier(tier);
     let lastError: any;
@@ -174,7 +180,7 @@ export class NemotronProvider implements AIProvider {
       } catch (err: any) {
         lastError = err;
         const isLast = i === models.length - 1;
-        if (isLast || externalSignal?.aborted || err?.name === 'AbortError') {
+        if (isLast || externalSignal?.aborted || err?.name === 'AbortError' || !canRetry()) {
           throw err;
         }
         // Reset circuit temporarily only when falling back from deep -> fast if non-429
@@ -199,8 +205,9 @@ export class NemotronProvider implements AIProvider {
     const temperature = options?.temperature ?? 0.2;
     const timeoutMs = options?.timeoutMs ?? 45_000;
 
-    await this.withModelFallback(tier, signal, async (model) => {
-      const response = await this.postChatCompletions(
+    let emittedContent = false;
+    await this.withModelFallback(tier, signal, (model) =>
+      this.postChatCompletions(
         {
           model,
           messages,
@@ -210,78 +217,96 @@ export class NemotronProvider implements AIProvider {
           stream: true,
           chat_template_kwargs: { enable_thinking: false },
         },
+        (response) => this.consumeStream(response, (chunk) => {
+          emittedContent = true;
+          onChunk(chunk);
+        }),
         signal,
         timeoutMs,
-      );
+      ),
+      () => !emittedContent,
+    );
+  }
 
-      if (!response.body) {
-        throw new Error('No response body from NVIDIA API');
+  private async consumeStream(response: Response, onChunk: (chunk: string) => void): Promise<void> {
+    if (!response.body) {
+      throw new Error('No response body from NVIDIA API');
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let lineBuffer = '';
+    let insideThink = false;
+    let hasFinishReason = false;
+    let emittedContent = false;
+
+    const emit = (text: string) => {
+      if (!text) return;
+      emittedContent = true;
+      onChunk(text);
+    };
+
+    const emitFiltered = (deltaText: string) => {
+      let text = deltaText;
+      if (insideThink) {
+        const endIdx = text.indexOf('</think>');
+        if (endIdx === -1) return;
+        insideThink = false;
+        text = text.slice(endIdx + '</think>'.length);
       }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let lineBuffer = '';
-      let insideThink = false;
-
-      const emitFiltered = (deltaText: string) => {
-        if (!deltaText) return;
-        let text = deltaText;
-        if (insideThink) {
-          const endIdx = text.indexOf('</think>');
-          if (endIdx === -1) return;
-          insideThink = false;
-          text = text.slice(endIdx + '</think>'.length);
+      while (text.includes('<think>')) {
+        const startIdx = text.indexOf('<think>');
+        emit(text.slice(0, startIdx));
+        const endIdx = text.indexOf('</think>', startIdx);
+        if (endIdx === -1) {
+          insideThink = true;
+          return;
         }
-        while (text.includes('<think>')) {
-          const startIdx = text.indexOf('<think>');
-          const before = text.slice(0, startIdx);
-          if (before) onChunk(before);
-          const endIdx = text.indexOf('</think>', startIdx);
-          if (endIdx === -1) {
-            insideThink = true;
-            return;
-          }
-          text = text.slice(endIdx + '</think>'.length);
-        }
-        if (text) onChunk(text);
-      };
+        text = text.slice(endIdx + '</think>'.length);
+      }
+      emit(text);
+    };
 
-      const processLine = (rawLine: string): boolean => {
-        const line = rawLine.trim();
-        if (!line || line.startsWith(':')) return false;
-        if (line === 'data: [DONE]') return true;
-        if (!line.startsWith('data: ')) return false;
+    const processLine = (rawLine: string): boolean => {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) return false;
+      const payload = line.slice(5).trim();
+      if (payload === '[DONE]') return true;
 
-        try {
-          const data = JSON.parse(line.slice(6));
-          const delta = data.choices?.[0]?.delta?.content;
-          if (typeof delta === 'string' && delta.length > 0) {
-            emitFiltered(delta);
-          }
-        } catch {
-          // Ignore malformed SSE event payload
-        }
+      let data;
+      try {
+        data = JSON.parse(payload);
+      } catch {
         return false;
-      };
+      }
+      if (data?.error) throw new Error('Nemotron returned a streaming error');
+      const choice = data?.choices?.[0];
+      const delta = choice?.delta?.content;
+      if (typeof delta === 'string') emitFiltered(delta);
+      if (choice?.finish_reason) hasFinishReason = true;
+      return false;
+    };
 
+    try {
+      let complete = false;
       while (true) {
         const { done, value } = await reader.read();
-        if (value) {
-          lineBuffer += decoder.decode(value, { stream: !done });
-          const lines = lineBuffer.split('\n');
-          lineBuffer = lines.pop() ?? '';
-          for (const line of lines) {
-            if (processLine(line)) return;
-          }
-        }
         if (done) {
-          if (lineBuffer.trim()) {
-            processLine(lineBuffer);
-          }
+          complete = processLine(lineBuffer + decoder.decode()) || hasFinishReason;
           break;
         }
+        lineBuffer += decoder.decode(value, { stream: true });
+        const lines = lineBuffer.split('\n');
+        lineBuffer = lines.pop() ?? '';
+        complete = lines.some(processLine);
+        if (complete) break;
       }
-    });
+      if (!complete) throw new Error('Nemotron stream ended before completion');
+      if (!emittedContent) throw new Error('Empty Nemotron stream');
+    } finally {
+      void reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
   }
 
   async generateText(messages: AIMessage[], options?: AIRequestOptions): Promise<string> {
@@ -291,8 +316,8 @@ export class NemotronProvider implements AIProvider {
     const timeoutMs = options?.timeoutMs ?? 20_000;
 
     try {
-      return await this.withModelFallback(tier, undefined, async (model) => {
-        const response = await this.postChatCompletions(
+      return await this.withModelFallback(tier, undefined, (model) =>
+        this.postChatCompletions(
           {
             model,
             messages,
@@ -301,14 +326,16 @@ export class NemotronProvider implements AIProvider {
             max_tokens: maxTokens,
             chat_template_kwargs: { enable_thinking: false },
           },
+          async (response) => {
+            const data = await response.json();
+            const content = stripThinking(data.choices?.[0]?.message?.content || '');
+            if (!content) throw new Error('Empty Nemotron text response');
+            return content;
+          },
           undefined,
           timeoutMs,
-        );
-        const data = await response.json();
-        const content = stripThinking(data.choices?.[0]?.message?.content || '');
-        if (!content) throw new Error('Empty Nemotron text response');
-        return content;
-      });
+        ),
+      );
     } catch (error) {
       if (options?.fallbackText !== undefined) {
         logger.warn('[NemotronProvider] generateText failed, returning fallbackText');
@@ -332,8 +359,8 @@ export class NemotronProvider implements AIProvider {
     };
 
     try {
-      return await this.withModelFallback(tier, undefined, async (model) => {
-        const response = await this.postChatCompletions(
+      return await this.withModelFallback(tier, undefined, (model) =>
+        this.postChatCompletions(
           {
             model,
             messages: [systemMessage, ...messages],
@@ -343,17 +370,16 @@ export class NemotronProvider implements AIProvider {
             response_format: { type: 'json_object' },
             chat_template_kwargs: { enable_thinking: false },
           },
+          async (response) => {
+            const data = await response.json();
+            const content = data.choices?.[0]?.message?.content || '';
+            if (!content) throw new Error('Empty JSON content from Nemotron');
+            return parseJsonResponse(content);
+          },
           undefined,
           timeoutMs,
-        );
-
-        const data = await response.json();
-        const content = data.choices?.[0]?.message?.content || '';
-        if (!content) {
-          throw new Error('Empty JSON content from Nemotron');
-        }
-        return parseJsonResponse(content);
-      });
+        ),
+      );
     } catch (error) {
       logger.error('[NemotronProvider] generateJSON failed:', error);
       throw error instanceof Error ? error : new Error('AI returned invalid JSON');

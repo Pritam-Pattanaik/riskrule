@@ -19,7 +19,7 @@ export class ContextService {
   /**
    * Assembles complete, multi-dimensional coaching context in parallel.
    */
-  static async assembleMasterContext(userId: string, mode: string = 'general'): Promise<MasterAIContext> {
+  static async assembleMasterContext(userId: string, mode: string = 'general', organizationId: string | null = null): Promise<MasterAIContext> {
     const startTime = Date.now();
 
     try {
@@ -30,9 +30,9 @@ export class ContextService {
         memoryContext,
         marketContext,
       ] = await Promise.all([
-        TradeContextAssembler.assemble(userId),
+        TradeContextAssembler.assemble(userId, organizationId),
         JournalContextAssembler.assemble(userId),
-        UserProfileAssembler.assemble(userId),
+        UserProfileAssembler.assemble(userId, organizationId),
         MemoryContextAssembler.assemble(userId, mode),
         MarketContextAssembler.assemble(),
       ]);

@@ -390,7 +390,7 @@ export const useInsightStore = create<InsightState>((set, get) => ({
       } else {
         const errMsg = error.message || 'Chat request failed';
         const isQuota = errMsg.toLowerCase().includes('limit reached');
-        set({ error: errMsg, isTyping: false, isQuotaExhausted: isQuota });
+        set({ error: errMsg, streamingMessage: '', isTyping: false, isQuotaExhausted: isQuota });
         if (!isQuota) {
           import('../lib/notify').then(m => m.notify.error(errMsg));
         }
@@ -488,26 +488,12 @@ export const useInsightStore = create<InsightState>((set, get) => ({
       }));
     } catch (error: any) {
       if (!isCurrent()) return;
-      if (error.name === 'AbortError') {
-        set(state => {
-          const content = state.streamingMessage.trim();
-          return {
-            messages: content.length > 0
-              ? [...state.messages, {
-                  role: 'assistant',
-                  content,
-                  id: crypto.randomUUID(),
-                  disciplineEvaluation: capturedDiscipline,
-                  createdAt: new Date().toISOString(),
-                } as AiMessage]
-              : state.messages,
-            streamingMessage: '',
-            isTyping: false,
-          };
-        });
-      } else {
-        set({ error: error.message || 'Regeneration failed', isTyping: false });
-      }
+      set({
+        messages,
+        streamingMessage: '',
+        isTyping: false,
+        error: error.name === 'AbortError' ? null : error.message || 'Regeneration failed',
+      });
     } finally {
       if (abortControllers.get(activeConversationId) === controller) abortControllers.delete(activeConversationId);
     }

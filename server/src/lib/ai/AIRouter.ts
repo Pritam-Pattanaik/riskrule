@@ -194,7 +194,7 @@ export class AIRouter {
    * Maps 'premarket' → 'coach_chat_premarket', etc.
    */
   private static resolveCoachChatMode(task: TaskDescriptor): TaskType {
-    if (!task.mode) return task.taskType;
+    if (!task.mode || task.taskType !== 'coach_chat_general') return task.taskType;
 
     const mapped = MODE_TASK_MAP[task.mode.toLowerCase()];
     if (mapped) return mapped;

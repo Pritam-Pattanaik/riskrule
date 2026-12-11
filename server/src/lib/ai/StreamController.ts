@@ -50,6 +50,7 @@ export class StreamController {
         this.cleanup();
       }
     }, 15000);
+    this.res.once('close', () => this.cleanup());
   }
 
   /**
