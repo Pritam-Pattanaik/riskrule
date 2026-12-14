@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { useAuthStore } from '../stores/authStore';
+import { validatePhone } from '../lib/phoneValidation';
 import { useBrokerStore } from '../stores/brokerStore';
 import { useTradingRulesStore } from '../stores/tradingRulesStore';
 import { useTradeStore } from '../stores/tradeStore';
@@ -910,6 +911,13 @@ export default function Settings() {
             <Button
               isLoading={isSavingProfile}
               onClick={async () => {
+                if (phoneNumber.trim()) {
+                  const phoneErr = validatePhone(phoneNumber.trim());
+                  if (phoneErr) {
+                    notify.error(phoneErr);
+                    return;
+                  }
+                }
                 setIsSavingProfile(true);
                 try {
                   const { error } = await updateProfile({ fullName: profileName, avatarUrl, timezone, phoneNumber });

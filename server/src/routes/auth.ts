@@ -6,13 +6,23 @@ import { z } from 'zod';
 import { prisma } from '../db';
 import { authenticate, authenticateAccountRecovery, AuthRequest } from '../middleware/auth';
 import { lockService } from '../services/lockService';
-import { dispatchWelcomeEmailOnSignup, sendTemporaryPasswordEmail } from '../services/emailService';
+import { config } from '../config/env';
+import {
+  dispatchWelcomeEmailOnSignup,
+  sendSignupVerificationOtpEmail,
+  sendTemporaryPasswordEmail,
+} from '../services/emailService';
 import { emitCrmEvent } from '../services/crmWebhook';
 import { logger } from '../lib/logger';
 import { cache } from '../lib/redis';
 import { userAuthCache, orgScopeKey, invalidateUserAuthCache } from '../lib/runtimeCache';
-import { isValidEmailFormat, isDisposableEmail } from '../lib/disposableEmail';
-import { isValidPhoneNumber, normalizePhoneNumber } from '../lib/phoneValidation';
+import {
+  isValidEmailFormat,
+  isDisposableEmail,
+  verifyEmailDomainDeliverable,
+  findExistingUserByCanonicalEmail,
+} from '../lib/disposableEmail';
+import { normalizePhoneNumber, validatePhone, validatePhoneDetailed } from '../lib/phoneValidation';
 import { generateReferralCode } from '../domain/affiliate';
 import {
   canUseEmailPasswordReset,
@@ -170,6 +180,130 @@ async function activateTempPasswordSession(params: {
   return updatedUser;
 }
 
+const SIGNUP_OTP_TTL_SEC = 10 * 60;
+const SIGNUP_OTP_COOLDOWN_SEC = 60;
+const MAX_SIGNUP_OTP_ATTEMPTS = 5;
+
+const signupOtpRateLimiter = createRateLimitMiddleware({
+  prefix: 'signup-otp',
+  maxRequests: 10,
+  windowMs: 15 * 60_000,
+  scope: 'ip',
+  message: 'Too many verification code requests. Please wait a few minutes and try again.',
+});
+
+function signupOtpKey(normalizedEmail: string): string {
+  return `signup-otp:${normalizedEmail}`;
+}
+
+function signupOtpCooldownKey(normalizedEmail: string): string {
+  return `signup-otp-cd:${normalizedEmail}`;
+}
+
+function hashSignupOtp(normalizedEmail: string, code: string): string {
+  return crypto
+    .createHmac('sha256', config.jwtSecret)
+    .update(`signup-otp:${normalizedEmail}:${code}`)
+    .digest('hex');
+}
+
+function isLoopbackStagingOtpExempt(): boolean {
+  if (process.env.RISK_STAGING_LOCAL !== '1') return false;
+  try {
+    const parsed = new URL(process.env.DATABASE_URL || '');
+    return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+const sendSignupOtpSchema = z.object({
+  email: z.string()
+    .min(1, 'Email is required')
+    .refine((val) => isValidEmailFormat(val), {
+      message: 'Please enter a valid email address',
+    })
+    .refine((val) => !isDisposableEmail(val), {
+      message: 'Temporary or disposable email addresses are not permitted. Please use a permanent email address.',
+    }),
+  phoneNumber: z.string().optional(),
+  fullName: z.string().trim().max(120).optional(),
+});
+
+// POST /api/auth/signup/send-otp — Verify domain/alias and dispatch a 6-digit registration code
+router.post('/signup/send-otp', lockService.authRateLimit(), signupOtpRateLimiter, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const parsed = sendSignupOtpSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0].message });
+      return;
+    }
+
+    if (parsed.data.phoneNumber !== undefined && parsed.data.phoneNumber.trim()) {
+      const phoneCheck = validatePhoneDetailed(parsed.data.phoneNumber);
+      if (!phoneCheck.valid) {
+        res.status(400).json({ error: phoneCheck.error || 'Please enter a valid mobile number.' });
+        return;
+      }
+    }
+
+    const normalizedEmail = parsed.data.email.trim().toLowerCase();
+    const domainCheck = await verifyEmailDomainDeliverable(normalizedEmail);
+    if (!domainCheck.ok) {
+      res.status(400).json({ error: domainCheck.reason });
+      return;
+    }
+
+    const existing = await findExistingUserByCanonicalEmail(prisma, normalizedEmail);
+    if (existing) {
+      res.status(400).json({ error: 'An account with this email already exists' });
+      return;
+    }
+
+    const cdKey = signupOtpCooldownKey(normalizedEmail);
+    const inCooldown = await cache.get(cdKey);
+    if (inCooldown) {
+      res.status(429).json({
+        error: 'Please wait 60 seconds before requesting another verification code.',
+        retryAfterSeconds: SIGNUP_OTP_COOLDOWN_SEC,
+      });
+      return;
+    }
+
+    const code = crypto.randomInt(100_000, 1_000_000).toString();
+    const key = signupOtpKey(normalizedEmail);
+    await cache.setex(
+      key,
+      SIGNUP_OTP_TTL_SEC,
+      JSON.stringify({ hash: hashSignupOtp(normalizedEmail, code), attempts: 0 }),
+    );
+
+    const sent = await sendSignupVerificationOtpEmail({
+      to: normalizedEmail,
+      name: parsed.data.fullName || null,
+      code,
+      expiryMinutes: Math.round(SIGNUP_OTP_TTL_SEC / 60),
+    });
+    if (!sent) {
+      await cache.del(key).catch(() => {});
+      res.status(503).json({
+        error: 'Could not send verification email right now. Check your email address and try again.',
+      });
+      return;
+    }
+
+    await cache.setex(cdKey, SIGNUP_OTP_COOLDOWN_SEC, '1');
+    res.json({
+      sent: true,
+      expiresInSeconds: SIGNUP_OTP_TTL_SEC,
+      resendCooldownSeconds: SIGNUP_OTP_COOLDOWN_SEC,
+    });
+  } catch (err: any) {
+    logger.error(`[Auth] Send signup OTP error: ${err?.message || 'Unknown'}`);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 const signupSchema = z.object({
   email: z.string()
     .min(1, 'Email is required')
@@ -181,12 +315,16 @@ const signupSchema = z.object({
     }),
   phoneNumber: z.string()
     .min(1, 'Phone number is required')
-    .refine((val) => isValidPhoneNumber(val), {
-      message: 'Please enter a valid 10-15 digit phone number (optionally with country code, e.g. +91 9876543210).',
+    .superRefine((val, ctx) => {
+      const err = validatePhone(val);
+      if (err) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: err });
+      }
     }),
   password: z.string().min(8, 'Password must be at least 8 characters').max(128, 'Password must be at most 128 characters').regex(/[A-Z]/, 'Password must contain at least one uppercase letter').regex(/[0-9]/, 'Password must contain at least one number'),
   fullName: z.string().optional(),
   referralCode: z.string().optional(),
+  emailOtp: z.string().trim().regex(/^\d{6}$/, 'Please enter the 6-digit email verification code.').optional(),
 });
 
 // POST /api/auth/signup & POST /api/auth/register (alias)
@@ -197,14 +335,70 @@ const handleSignup = async (req: Request, res: Response): Promise<void> => {
       res.status(400).json({ error: parsed.error.issues[0].message });
       return;
     }
-    const { email, password, fullName, phoneNumber, referralCode } = parsed.data;
+    const { email, password, fullName, phoneNumber, referralCode, emailOtp } = parsed.data;
     const normalizedEmail = email.trim().toLowerCase();
     const normalizedPhone = normalizePhoneNumber(phoneNumber);
 
-    const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+    const domainCheck = await verifyEmailDomainDeliverable(normalizedEmail);
+    if (!domainCheck.ok) {
+      res.status(400).json({ error: domainCheck.reason });
+      return;
+    }
+
+    const existing = await findExistingUserByCanonicalEmail(prisma, normalizedEmail);
     if (existing) {
       res.status(400).json({ error: 'An account with this email already exists' });
       return;
+    }
+
+    if (!isLoopbackStagingOtpExempt()) {
+      if (!emailOtp) {
+        res.status(400).json({
+          error: 'Please verify your email address with the 6-digit code sent to your inbox.',
+          code: 'EMAIL_OTP_REQUIRED',
+        });
+        return;
+      }
+
+      const key = signupOtpKey(normalizedEmail);
+      const rawOtp = await cache.get(key);
+      if (!rawOtp) {
+        res.status(400).json({ error: 'Verification code has expired or was not requested. Request a new code.' });
+        return;
+      }
+
+      let record: { hash: string; attempts: number };
+      try {
+        record = JSON.parse(rawOtp);
+      } catch {
+        await cache.del(key).catch(() => {});
+        res.status(400).json({ error: 'Verification code is invalid. Please request a new code.' });
+        return;
+      }
+
+      const expectedBuf = Buffer.from(record.hash || '', 'hex');
+      const actualBuf = Buffer.from(hashSignupOtp(normalizedEmail, emailOtp), 'hex');
+      const matched = expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+      if (!matched) {
+        const nextAttempts = (Number(record.attempts) || 0) + 1;
+        if (nextAttempts >= MAX_SIGNUP_OTP_ATTEMPTS) {
+          await cache.del(key).catch(() => {});
+          res.status(400).json({ error: 'Too many incorrect verification attempts. Please request a new code.' });
+          return;
+        }
+        await cache.setex(
+          key,
+          SIGNUP_OTP_TTL_SEC,
+          JSON.stringify({ hash: record.hash, attempts: nextAttempts }),
+        );
+        res.status(400).json({ error: 'Invalid verification code. Check your email and try again.' });
+        return;
+      }
+
+      await Promise.all([
+        cache.del(key).catch(() => {}),
+        cache.del(signupOtpCooldownKey(normalizedEmail)).catch(() => {}),
+      ]);
     }
 
     // Check if user was referred by another trader
@@ -296,8 +490,11 @@ const orgSignupSchema = z.object({
     }),
   phoneNumber: z.string()
     .min(1, 'Phone number is required')
-    .refine((val) => isValidPhoneNumber(val), {
-      message: 'Please enter a valid 10-15 digit phone number.',
+    .superRefine((val, ctx) => {
+      const err = validatePhone(val);
+      if (err) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: err });
+      }
     }),
   password: z.string()
     .min(8, 'Password must be at least 8 characters')
@@ -326,9 +523,15 @@ router.post('/org/signup', lockService.authRateLimit(), async (req: Request, res
     const normalizedEmail = parsed.data.email.trim().toLowerCase();
     const normalizedPhone = normalizePhoneNumber(parsed.data.phoneNumber);
 
+    const domainCheck = await verifyEmailDomainDeliverable(normalizedEmail);
+    if (!domainCheck.ok) {
+      res.status(400).json({ error: domainCheck.reason });
+      return;
+    }
+
     const [existingOrg, existingUser] = await Promise.all([
       prisma.organization.findUnique({ where: { orgCode: normalizedCode } }),
-      prisma.user.findUnique({ where: { email: normalizedEmail } }),
+      findExistingUserByCanonicalEmail(prisma, normalizedEmail),
     ]);
 
     if (existingOrg) {
@@ -925,11 +1128,12 @@ router.patch('/profile', authenticate, async (req: AuthRequest, res: Response): 
 
     if (phoneNumber !== undefined) {
       if (phoneNumber !== null && phoneNumber !== '') {
-        if (!isValidPhoneNumber(phoneNumber)) {
-          res.status(400).json({ error: 'Please enter a valid 10-15 digit phone number.' });
+        const phoneCheck = validatePhoneDetailed(phoneNumber);
+        if (!phoneCheck.valid || !phoneCheck.normalized) {
+          res.status(400).json({ error: phoneCheck.error || 'Please enter a valid mobile number.' });
           return;
         }
-        normalizedPhone = normalizePhoneNumber(phoneNumber);
+        normalizedPhone = phoneCheck.normalized;
       } else {
         normalizedPhone = null;
       }

@@ -8,6 +8,24 @@ import {
 } from '../lib/orgAuth';
 import { hasAvailableStaffSeat, hasAvailableStudentSeat } from '../lib/orgBilling';
 import { OrgRole, isValidOrgRole } from '../lib/orgScope';
+import {
+  findExistingUserByCanonicalEmail,
+  isDisposableEmail,
+  isValidEmailFormat,
+  verifyEmailDomainDeliverable,
+} from '../lib/disposableEmail';
+import { validatePhoneDetailed } from '../lib/phoneValidation';
+
+function validateAndNormalizeOptionalPhone(rawPhone?: string | null, contextLabel?: string): string | null {
+  const trimmed = rawPhone?.trim();
+  if (!trimmed) return null;
+  const check = validatePhoneDetailed(trimmed);
+  if (!check.valid || !check.normalized) {
+    const reason = check.error || 'Please enter a valid mobile number.';
+    throw new ProvisionError(400, contextLabel ? `${contextLabel}: ${reason}` : reason);
+  }
+  return check.normalized;
+}
 
 export class ProvisionError extends Error {
   statusCode: number;
@@ -70,6 +88,17 @@ export async function provisionOrgMember(input: ProvisionMemberInput): Promise<P
   if (input.role !== 'STUDENT' && !cleanEmail) {
     throw new ProvisionError(400, 'Email is required for Teacher, Staff, and Org Admin accounts.');
   }
+  if (cleanEmail) {
+    if (!isValidEmailFormat(cleanEmail) || isDisposableEmail(cleanEmail)) {
+      throw new ProvisionError(400, 'Temporary or disposable email addresses are not permitted.');
+    }
+    const domainCheck = await verifyEmailDomainDeliverable(cleanEmail);
+    if (!domainCheck.ok) {
+      throw new ProvisionError(400, domainCheck.reason || 'Please enter a real deliverable email address.');
+    }
+  }
+
+  const normalizedPhone = validateAndNormalizeOptionalPhone(input.phoneNumber);
 
   const hashedPassword = await bcrypt.hash(tempPassword, 12);
 
@@ -127,7 +156,9 @@ export async function provisionOrgMember(input: ProvisionMemberInput): Promise<P
     const isSyntheticEmail = !cleanEmail;
     const finalEmail = cleanEmail || buildSyntheticStudentEmail(input.orgId, normalizedLoginId);
 
-    const existingEmail = await tx.user.findUnique({ where: { email: finalEmail } });
+    const existingEmail = cleanEmail
+      ? await findExistingUserByCanonicalEmail(tx, cleanEmail)
+      : await tx.user.findUnique({ where: { email: finalEmail } });
     if (existingEmail) {
       throw new ProvisionError(409, `An account with email '${finalEmail}' already exists.`);
     }
@@ -137,7 +168,7 @@ export async function provisionOrgMember(input: ProvisionMemberInput): Promise<P
         email: finalEmail,
         password: hashedPassword,
         fullName: input.fullName.trim(),
-        phoneNumber: input.phoneNumber?.trim() || null,
+        phoneNumber: normalizedPhone,
         role: 'USER',
         plan: 'FREE',
         isSyntheticEmail,
@@ -226,12 +257,21 @@ export async function bulkProvisionOrgStudents(params: {
       const tempPassword = generateStrongTempPassword();
       const passwordHash = await bcrypt.hash(tempPassword, 12);
       const cleanEmail = s.email?.trim().toLowerCase() || null;
+      if (cleanEmail) {
+        if (!isValidEmailFormat(cleanEmail) || isDisposableEmail(cleanEmail)) {
+          throw new ProvisionError(400, `Student '${loginId}' uses a temporary or invalid email address.`);
+        }
+        const domainCheck = await verifyEmailDomainDeliverable(cleanEmail);
+        if (!domainCheck.ok) {
+          throw new ProvisionError(400, domainCheck.reason || `Student '${loginId}' email domain cannot receive emails.`);
+        }
+      }
 
       return {
         fullName: s.fullName.trim(),
         orgLoginId: loginId,
         cleanEmail,
-        phoneNumber: s.phoneNumber?.trim() || null,
+        phoneNumber: validateAndNormalizeOptionalPhone(s.phoneNumber, `Student '${loginId}'`),
         tempPassword,
         passwordHash,
       };

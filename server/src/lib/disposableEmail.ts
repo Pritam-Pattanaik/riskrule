@@ -1,8 +1,12 @@
+import dns from 'node:dns/promises';
+import { LRUCache } from 'lru-cache';
+
 /**
  * Disposable & Temporary Email Detection Module
  *
- * Validates email structure and rejects temporary, disposable, burner,
- * and throwaway mailbox providers.
+ * Validates email structure, rejects temporary/disposable/relay providers
+ * (via npm disposable-email-domains + built-in heuristics), verifies real DNS MX
+ * records + blocks disposable MX hosts, and canonicalizes inbox aliases.
  */
 
 // Strict RFC 5322 compatible email regex
@@ -599,8 +603,496 @@ const DISPOSABLE_DOMAINS = new Set<string>([
   'youpymail.com',
   'zillamail.com',
   'zippymail.info',
-  'zoemail.org'
+  'zoemail.org',
+  '1secmail.com',
+  '1secmail.net',
+  '1secmail.org',
+  'addy.io',
+  'anonaddy.com',
+  'duck.com',
+  'guerrillamail.biz',
+  'guerrillamail.com',
+  'guerrillamail.de',
+  'guerrillamail.info',
+  'guerrillamail.net',
+  'guerrillamail.org',
+  'harakirimail.com',
+  'inboxkitten.com',
+  'mail.tm',
+  'mail.gw',
+  'maildrop.cc',
+  'moakt.com',
+  'mozmail.com',
+  'relay.firefox.com',
+  'simplelogin.co',
+  'simplelogin.com',
+  'simplelogin.fr',
+  'temp-mail.io',
+  'temp-mail.org',
+  'tempail.com',
+  'tempmail.com',
+  'tempmail.plus',
+  'tempmailo.com',
+  'tempr.email',
+  'tmailor.com',
+  'tmpmail.net',
+  'tmpmail.org',
+  'emailnator.com',
+  'emailfake.com',
+  'fviainboxes.com',
+  'generator.email',
+  'inboxes.com',
+  'inbx.io',
+  'linshiyouxiang.net',
+  'luxusmail.org',
+  'mail.td',
+  'mailpoof.com',
+  'mohmal.im',
+  'mohmal.in',
+  'smailpro.com',
+  '10mail.org',
 ]);
+
+function getEnvBlockedEmailDomains(): Set<string> {
+  const extra = new Set<string>();
+  const raw = process.env.BLOCKED_EMAIL_DOMAINS;
+  if (!raw) return extra;
+  for (const item of raw.split(',')) {
+    const clean = item.trim().toLowerCase().replace(/^@/, '');
+    if (clean) extra.add(clean);
+  }
+  return extra;
+}
+
+const TRUSTED_EMAIL_PROVIDERS = new Set<string>([
+  'gmail.com',
+  'googlemail.com',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'msn.com',
+  'yahoo.com',
+  'yahoo.co.in',
+  'yahoo.in',
+  'yahoo.co.uk',
+  'ymail.com',
+  'icloud.com',
+  'me.com',
+  'mac.com',
+  'proton.me',
+  'protonmail.com',
+  'pm.me',
+  'zoho.com',
+  'zohomail.in',
+  'zohomail.com',
+  'aol.com',
+  'rediffmail.com',
+  'gmx.com',
+  'yandex.com',
+]);
+
+const TRUSTED_MX_ROOT_DOMAINS = new Set<string>([
+  'google.com',
+  'googlemail.com',
+  'outlook.com',
+  'yahoodns.net',
+  'zoho.com',
+  'zoho.in',
+  'icloud.com',
+  'protonmail.ch',
+  'mimecast.com',
+  'pphosted.com',
+  'cloudflare.net',
+  'secureserver.net',
+  'emailsrvr.com',
+  'namecheap.com',
+  'privateemail.com',
+  'registrar-servers.com',
+  'hostinger.com',
+  'titan.email',
+  'ovh.net',
+  'yandex.net',
+  'yandex.ru',
+  'fastmail.com',
+  'improvmx.com',
+  'forwardemail.net',
+  'mailgun.org',
+  'sendgrid.net',
+  'amazonaws.com',
+  'mxhichina.com',
+  'qq.com',
+  'messagingengine.com',
+]);
+
+const REMOTE_BLOCKLIST_FEEDS = [
+  'https://raw.githubusercontent.com/disposable-email-domains/disposable-email-domains/main/disposable_email_blocklist.conf',
+  'https://raw.githubusercontent.com/7c/fakefilter/main/txt/data.txt',
+] as const;
+
+const REMOTE_FEED_TTL_MS = 12 * 60 * 60_000;
+let remoteDisposableDomains = new Set<string>();
+let remoteFeedsLoadedAt = 0;
+let activeRemoteFeedLoad: Promise<void> | null = null;
+
+let cachedCombinedDomains: Set<string> | null = null;
+
+function getDisposableDomainsSet(): Set<string> {
+  if (cachedCombinedDomains) return cachedCombinedDomains;
+  const combined = new Set<string>(DISPOSABLE_DOMAINS);
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const indexList = require('disposable-email-domains') as unknown;
+    if (Array.isArray(indexList)) {
+      for (const domain of indexList) {
+        if (typeof domain === 'string' && domain) {
+          combined.add(domain.toLowerCase());
+        }
+      }
+    }
+  } catch {
+    // Fall back gracefully to the curated built-in set
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const wildcardList = require('disposable-email-domains/wildcard.json') as unknown;
+    if (Array.isArray(wildcardList)) {
+      for (const domain of wildcardList) {
+        if (typeof domain === 'string' && domain) {
+          combined.add(domain.toLowerCase());
+        }
+      }
+    }
+  } catch {
+    // Optional wildcard list
+  }
+  cachedCombinedDomains = combined;
+  return combined;
+}
+
+const SUSPICIOUS_KEYWORDS = [
+  'mailinator',
+  'guerrillamail',
+  'tempmail',
+  'temp-mail',
+  'throwaway',
+  '10minutemail',
+  '20minutemail',
+  'dispostable',
+  'trashmail',
+  'fakemail',
+  'fakeinbox',
+  'yopmail',
+  'sharklasers',
+  'getnada',
+  'burnermail',
+  'emailondeck',
+  'mohmal',
+  'crazymailing',
+  '1secmail',
+  'dropmail',
+  'harakirimail',
+  'inboxkitten',
+] as const;
+
+const DISPOSABLE_MX_HOST_FRAGMENTS = [
+  'mailinator.com',
+  'guerrillamail',
+  'sharklasers.com',
+  'yopmail.com',
+  'trashmail.',
+  'mail.tm',
+  '1secmail.',
+  'temp-mail.',
+  'tempmail',
+  'dispostable.com',
+  'harakirimail.com',
+  'getnada.com',
+  'burnermail.io',
+  'simplelogin.',
+  'anonaddy.',
+  'addy.io',
+  'mozmail.com',
+  'relay.firefox.com',
+  'duck.com',
+  'emailfake.com',
+  'generator.email',
+  'inboxkitten.com',
+  'maildrop.cc',
+  'mohmal.',
+  'dropmail.me',
+  'mailnesia.com',
+  'mailsac.com',
+  'tmailor.',
+  'inboxes.com',
+  'mail.td',
+  'smailpro.',
+  'emailnator.',
+  'tempail.',
+  'temporary-mail.net',
+  'mail-temp.',
+  'h-email.net',
+  'txgx.org',
+  'fakemail',
+  'fviainboxes.',
+  '10mail.org',
+  'tmpmail.',
+  'tempr.email',
+] as const;
+
+const PLUS_ALIAS_DOMAINS = new Set<string>([
+  'gmail.com',
+  'googlemail.com',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'msn.com',
+  'yahoo.com',
+  'yahoo.co.in',
+  'icloud.com',
+  'me.com',
+  'mac.com',
+  'proton.me',
+  'protonmail.com',
+  'pm.me',
+  'fastmail.com',
+  'zoho.com',
+  'zohomail.in',
+]);
+
+const RESERVED_TEST_DOMAINS = new Set<string>([
+  'example.com',
+  'example.org',
+  'example.net',
+  'localhost',
+]);
+
+const RESERVED_TEST_TLDS = ['.test', '.invalid', '.localhost', '.local'] as const;
+
+export interface EmailDomainVerificationResult {
+  ok: boolean;
+  reason?: string;
+}
+
+const mxCheckCache = new LRUCache<string, EmailDomainVerificationResult>({
+  max: 5_000,
+  ttl: 6 * 60 * 60_000, // 6 hours
+});
+
+export function clearEmailDomainCacheForTests(): void {
+  mxCheckCache.clear();
+  remoteDisposableDomains.clear();
+  remoteFeedsLoadedAt = 0;
+  activeRemoteFeedLoad = null;
+}
+
+function extractRootDomain(hostname: string): string {
+  const clean = hostname.trim().toLowerCase().replace(/\.$/, '');
+  const parts = clean.split('.').filter(Boolean);
+  if (parts.length <= 2) return clean;
+  const twoPartSuffixes = new Set(['co.uk', 'co.in', 'org.uk', 'net.in', 'org.in', 'com.au', 'co.jp']);
+  const lastTwo = parts.slice(-2).join('.');
+  if (twoPartSuffixes.has(lastTwo) && parts.length >= 3) {
+    return parts.slice(-3).join('.');
+  }
+  return lastTwo;
+}
+
+async function ensureLiveRemoteFeedsLoaded(): Promise<void> {
+  if (process.env.NODE_ENV === 'test' || process.env.RISK_STAGING_LOCAL === '1') {
+    return;
+  }
+  if (remoteFeedsLoadedAt > 0 && Date.now() - remoteFeedsLoadedAt < REMOTE_FEED_TTL_MS) {
+    return;
+  }
+  if (activeRemoteFeedLoad) {
+    return activeRemoteFeedLoad;
+  }
+
+  activeRemoteFeedLoad = (async () => {
+    try {
+      const merged = new Set<string>(remoteDisposableDomains);
+      const responses = await Promise.allSettled(
+        REMOTE_BLOCKLIST_FEEDS.map(async (url) => {
+          const res = await fetch(url, { signal: AbortSignal.timeout(2200) });
+          if (!res.ok) return '';
+          return res.text();
+        }),
+      );
+      let loadedAny = false;
+      for (const r of responses) {
+        if (r.status !== 'fulfilled' || !r.value) continue;
+        loadedAny = true;
+        for (const line of r.value.split(/\r?\n/)) {
+          const clean = line.trim().toLowerCase();
+          if (!clean || clean.startsWith('#') || TRUSTED_EMAIL_PROVIDERS.has(clean)) continue;
+          merged.add(clean);
+        }
+      }
+      if (loadedAny) {
+        remoteDisposableDomains = merged;
+        remoteFeedsLoadedAt = Date.now();
+      }
+    } catch {
+      // Transient feed errors fail open cleanly
+    } finally {
+      activeRemoteFeedLoad = null;
+    }
+  })();
+
+  return activeRemoteFeedLoad;
+}
+
+export function isSuspiciousGmailAliasTrick(email: string): boolean {
+  const trimmed = (email || '').trim().toLowerCase();
+  const atIndex = trimmed.lastIndexOf('@');
+  if (atIndex <= 0) return false;
+  const domain = trimmed.slice(atIndex + 1);
+  if (domain !== 'gmail.com' && domain !== 'googlemail.com') return false;
+
+  const localPart = trimmed.slice(0, atIndex);
+  const baseLocal = localPart.split('+')[0];
+  const dotSegments = baseLocal.split('.');
+  const dotCount = dotSegments.length - 1;
+  // Detect automated dot-injection generators (e.g. e.m.a.i.l.n.a.t.o.r@gmail.com)
+  if (dotCount >= 4) return true;
+  const singleCharDotSegments = dotSegments.filter((seg) => seg.length === 1).length;
+  if (dotCount >= 3 && singleCharDotSegments >= 3) return true;
+  return false;
+}
+
+export function isTestReservedEmailDomain(domain: string): boolean {
+  const clean = domain.trim().toLowerCase();
+  if (!clean) return false;
+  if (RESERVED_TEST_DOMAINS.has(clean)) return true;
+  return RESERVED_TEST_TLDS.some((tld) => clean.endsWith(tld));
+}
+
+function matchesDomainOrParent(domain: string, domainSet: Set<string>): boolean {
+  if (domainSet.has(domain)) return true;
+  const parts = domain.split('.');
+  for (let i = 1; i < parts.length - 1; i++) {
+    const parent = parts.slice(i).join('.');
+    if (domainSet.has(parent)) return true;
+  }
+  return false;
+}
+
+export function isDisposableMxHost(exchange: string): boolean {
+  const host = exchange.trim().toLowerCase().replace(/\.$/, '');
+  if (!host) return false;
+  if (DISPOSABLE_MX_HOST_FRAGMENTS.some((fragment) => host.includes(fragment))) {
+    return true;
+  }
+  const mxRoot = extractRootDomain(host);
+  if (TRUSTED_MX_ROOT_DOMAINS.has(mxRoot)) {
+    return false;
+  }
+  return (
+    matchesDomainOrParent(host, getDisposableDomainsSet()) ||
+    matchesDomainOrParent(host, remoteDisposableDomains)
+  );
+}
+
+/**
+ * Normalizes Gmail dot/plus aliases and common sub-address (+tag) aliases to a canonical address
+ * so a single mailbox cannot register repeated free/referral accounts.
+ */
+export function canonicalizeEmail(email: string): string {
+  const trimmed = (email || '').trim().toLowerCase();
+  const atIndex = trimmed.lastIndexOf('@');
+  if (atIndex <= 0) return trimmed;
+
+  let localPart = trimmed.slice(0, atIndex);
+  let domain = trimmed.slice(atIndex + 1);
+
+  if (domain === 'googlemail.com') {
+    domain = 'gmail.com';
+  }
+
+  if (domain === 'gmail.com') {
+    localPart = localPart.split('+')[0].replace(/\./g, '');
+  } else if (PLUS_ALIAS_DOMAINS.has(domain)) {
+    localPart = localPart.split('+')[0];
+  }
+
+  return `${localPart}@${domain}`;
+}
+
+export function supportsPlusAliasNormalization(domain: string): boolean {
+  return PLUS_ALIAS_DOMAINS.has(domain.trim().toLowerCase());
+}
+
+/**
+ * Checks whether an existing user already owns either the exact address or a canonical
+ * dot/plus-tag alias (e.g. a.lice+1@gmail.com matching alice@gmail.com).
+ */
+export async function findExistingUserByCanonicalEmail(
+  db: any,
+  normalizedEmail: string,
+): Promise<{ id: string; email?: string } | null> {
+  const exact = await db.user.findUnique({ where: { email: normalizedEmail } });
+  if (exact) return exact;
+
+  const canonical = canonicalizeEmail(normalizedEmail);
+  const atIndex = canonical.lastIndexOf('@');
+  if (atIndex <= 0) return null;
+
+  const canonicalLocal = canonical.slice(0, atIndex);
+  const canonicalDomain = canonical.slice(atIndex + 1);
+  if (!supportsPlusAliasNormalization(canonicalDomain)) {
+    return null;
+  }
+
+  try {
+    if (typeof db.$queryRaw !== 'function') {
+      if (canonical !== normalizedEmail) {
+        return await db.user.findUnique({ where: { email: canonical } });
+      }
+      return null;
+    }
+
+    const rows =
+      canonicalDomain === 'gmail.com'
+        ? await db.$queryRaw<Array<{ id: string; email: string }>>`
+            SELECT id, email FROM users
+            WHERE lower(split_part(email, '@', 2)) IN ('gmail.com', 'googlemail.com')
+              AND replace(split_part(split_part(lower(email), '@', 1), '+', 1), '.', '') = ${canonicalLocal}
+            LIMIT 1
+          `
+        : await db.$queryRaw<Array<{ id: string; email: string }>>`
+            SELECT id, email FROM users
+            WHERE lower(split_part(email, '@', 2)) = ${canonicalDomain}
+              AND split_part(split_part(lower(email), '@', 1), '+', 1) = ${canonicalLocal}
+            LIMIT 1
+          `;
+    return rows[0] ?? null;
+  } catch {
+    if (canonical !== normalizedEmail) {
+      return await db.user.findUnique({ where: { email: canonical } }).catch(() => null);
+    }
+    return null;
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const err = new Error('DNS lookup timed out') as Error & { code?: string };
+      err.code = 'ETIMEDOUT';
+      reject(err);
+    }, ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
 
 /**
  * Validates whether an email format conforms to standard syntax rules.
@@ -641,48 +1133,217 @@ export function isDisposableEmail(email: string): boolean {
   const domain = trimmed.slice(atIndex + 1).toLowerCase();
   if (!domain) return false;
 
-  // Direct domain match
-  if (DISPOSABLE_DOMAINS.has(domain)) {
+  if (
+    matchesDomainOrParent(domain, getEnvBlockedEmailDomains()) ||
+    matchesDomainOrParent(domain, getDisposableDomainsSet()) ||
+    matchesDomainOrParent(domain, remoteDisposableDomains)
+  ) {
     return true;
   }
 
-  // Check parent domains / subdomains (e.g., sub.mailinator.com, user.yopmail.fr)
-  const parts = domain.split('.');
-  for (let i = 0; i < parts.length - 1; i++) {
-    const subDomain = parts.slice(i).join('.');
-    if (DISPOSABLE_DOMAINS.has(subDomain)) {
-      return true;
-    }
-  }
-
-  // Heuristic keywords pattern for throwaway email domains
-  const suspiciousKeywords = [
-    'mailinator',
-    'guerrillamail',
-    'tempmail',
-    'temp-mail',
-    'throwawaymail',
-    '10minutemail',
-    'dispostable',
-    'trashmail',
-    'fakemail',
-    'fakeinbox',
-    'yopmail',
-    'sharklasers',
-    'getnada',
-    'burnermail',
-    'emailondeck',
-    'mohmal',
-    'crazymailing',
-  ];
-
-  for (const keyword of suspiciousKeywords) {
+  for (const keyword of SUSPICIOUS_KEYWORDS) {
     if (domain.startsWith(keyword) || domain.includes(`.${keyword}.`) || domain.includes(`-${keyword}`)) {
       return true;
     }
   }
 
   return false;
+}
+
+export interface RemoteDisposableCheckResult {
+  disposable: boolean;
+  checked: boolean;
+}
+
+export interface VerifyEmailDomainOptions {
+  skipDns?: boolean;
+  skipRemote?: boolean;
+  resolveMxFn?: (domain: string) => Promise<Array<{ exchange: string; priority: number }>>;
+  checkRemoteFn?: (domain: string, mxHosts: string[]) => Promise<RemoteDisposableCheckResult>;
+}
+
+async function queryDebounceDisposable(domain: string): Promise<boolean | null> {
+  try {
+    const res = await fetch(`https://disposable.debounce.io/?email=${encodeURIComponent(`check@${domain}`)}`, {
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { disposable?: boolean | string };
+    if (data?.disposable === true || data?.disposable === 'true') return true;
+    if (data?.disposable === false || data?.disposable === 'false') return false;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryMailcheckDisposable(domain: string): Promise<boolean | null> {
+  try {
+    const res = await fetch(`https://api.mailcheck.ai/domain/${encodeURIComponent(domain)}`, {
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { disposable?: boolean };
+    if (typeof data?.disposable === 'boolean') return data.disposable;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function checkRemoteDisposableApis(domain: string, mxHosts: string[]): Promise<RemoteDisposableCheckResult> {
+  const candidates = new Set<string>([domain]);
+  for (const host of mxHosts) {
+    const mxRoot = extractRootDomain(host);
+    if (mxRoot && !TRUSTED_MX_ROOT_DOMAINS.has(mxRoot)) {
+      candidates.add(mxRoot);
+    }
+  }
+
+  const probes: Array<Promise<boolean | null>> = [];
+  for (const target of Array.from(candidates).slice(0, 3)) {
+    probes.push(queryDebounceDisposable(target));
+  }
+  probes.push(queryMailcheckDisposable(domain));
+
+  const results = await Promise.all(probes);
+  if (results.some((r) => r === true)) {
+    return { disposable: true, checked: true };
+  }
+  if (results.some((r) => r === false)) {
+    return { disposable: false, checked: true };
+  }
+  return { disposable: false, checked: false };
+}
+
+/**
+ * Verifies an email domain via blocklists, cached live feeds, DNS MX + MX-root verification,
+ * and real-time disposable-domain APIs (for unknown non-major domains).
+ * Rejects disposable providers, bot-injected Gmail dot aliases, non-existent domains, Null MX (RFC 7505),
+ * and domains whose MX mail servers belong to temp-mail infrastructure.
+ * Fails open on transient DNS/HTTP network timeouts so real signups aren't blocked offline.
+ */
+export async function verifyEmailDomainDeliverable(
+  email: string,
+  options?: VerifyEmailDomainOptions,
+): Promise<EmailDomainVerificationResult> {
+  if (!isValidEmailFormat(email)) {
+    return { ok: false, reason: 'Please enter a valid email address.' };
+  }
+  if (isDisposableEmail(email)) {
+    return {
+      ok: false,
+      reason: 'Temporary or disposable email addresses are not permitted. Please use a permanent email address.',
+    };
+  }
+  if (isSuspiciousGmailAliasTrick(email)) {
+    return {
+      ok: false,
+      reason: 'Please use your main permanent email address without disposable alias tricks.',
+    };
+  }
+
+  const normalized = email.trim().toLowerCase();
+  const domain = normalized.slice(normalized.lastIndexOf('@') + 1);
+  const allowTestDomains = process.env.RISK_STAGING_LOCAL === '1' || process.env.NODE_ENV === 'test';
+
+  if (isTestReservedEmailDomain(domain)) {
+    if (allowTestDomains) {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      reason: 'Please enter a real deliverable email address.',
+    };
+  }
+
+  const isTrustedConsumerDomain = TRUSTED_EMAIL_PROVIDERS.has(domain);
+  const disableRemote =
+    options?.skipRemote === true ||
+    (!options?.checkRemoteFn && (allowTestDomains || isTrustedConsumerDomain));
+
+  if (!disableRemote && !options?.checkRemoteFn) {
+    await ensureLiveRemoteFeedsLoaded();
+    if (isDisposableEmail(email)) {
+      return {
+        ok: false,
+        reason: 'Temporary or disposable email addresses are not permitted. Please use a permanent email address.',
+      };
+    }
+  }
+
+  if (options?.skipDns && disableRemote) {
+    return { ok: true };
+  }
+
+  const useDefaultResolver = !options?.resolveMxFn && !options?.checkRemoteFn;
+  if (useDefaultResolver) {
+    const cached = mxCheckCache.get(domain);
+    if (cached) return cached;
+  }
+
+  const resolveMx = options?.resolveMxFn ?? ((target: string) => dns.resolveMx(target));
+  let mxExchanges: string[] = [];
+
+  if (!options?.skipDns) {
+    try {
+      const mxRecords = await withTimeout(resolveMx(domain), 2500);
+      const activeRecords = (mxRecords ?? []).filter(
+        (record) => record && record.exchange && record.exchange.trim() !== '.',
+      );
+
+      if (activeRecords.length === 0) {
+        const result: EmailDomainVerificationResult = {
+          ok: false,
+          reason: 'This email domain cannot receive emails. Please use a valid permanent email address.',
+        };
+        if (useDefaultResolver) mxCheckCache.set(domain, result);
+        return result;
+      }
+
+      if (activeRecords.some((record) => isDisposableMxHost(record.exchange))) {
+        const result: EmailDomainVerificationResult = {
+          ok: false,
+          reason: 'Temporary or disposable email addresses are not permitted. Please use a permanent email address.',
+        };
+        if (useDefaultResolver) mxCheckCache.set(domain, result);
+        return result;
+      }
+
+      mxExchanges = activeRecords.map((r) => r.exchange);
+    } catch (err: any) {
+      const code = String(err?.code || '').toUpperCase();
+      if (['ENOTFOUND', 'ENODATA', 'NOTFOUND'].includes(code)) {
+        const result: EmailDomainVerificationResult = {
+          ok: false,
+          reason: 'Email domain does not exist or cannot receive emails. Check for typos and try again.',
+        };
+        if (useDefaultResolver) mxCheckCache.set(domain, result);
+        return result;
+      }
+      // Transient DNS failures continue gracefully
+    }
+  }
+
+  if (!disableRemote) {
+    const checkRemote = options?.checkRemoteFn ?? checkRemoteDisposableApis;
+    const remote = await checkRemote(domain, mxExchanges);
+    if (remote.disposable) {
+      const result: EmailDomainVerificationResult = {
+        ok: false,
+        reason: 'Temporary or disposable email addresses are not permitted. Please use a permanent email address.',
+      };
+      if (useDefaultResolver) mxCheckCache.set(domain, result);
+      return result;
+    }
+    if (!remote.checked) {
+      return { ok: true };
+    }
+  }
+
+  const result: EmailDomainVerificationResult = { ok: true };
+  if (useDefaultResolver) mxCheckCache.set(domain, result);
+  return result;
 }
 
 /**

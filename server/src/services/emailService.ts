@@ -397,6 +397,172 @@ export async function sendTemporaryPasswordEmail(input: TemporaryPasswordEmailIn
   });
 }
 
+export interface SignupVerificationOtpEmailInput {
+  to: string;
+  name?: string | null;
+  code: string;
+  expiryMinutes?: number;
+}
+
+export function buildSignupVerificationOtpText(params: {
+  firstName: string;
+  code: string;
+  expiryMinutes: number;
+  supportEmail: string;
+}): string {
+  return `Hi ${params.firstName},
+
+Use this 6-digit verification code to confirm your email address and finish creating your RiskRule account:
+
+${params.code}
+
+This code expires in ${params.expiryMinutes} minutes. Do not share it with anyone.
+If you didn't start a RiskRule registration, you can safely ignore this email.
+
+— Team RiskRule
+Need help? Contact ${params.supportEmail}`;
+}
+
+export function buildSignupVerificationOtpHtml(params: {
+  firstName: string;
+  code: string;
+  expiryMinutes: number;
+  supportEmail: string;
+  appUrl: string;
+}): string {
+  const safeFirstName = escapeHtml(params.firstName);
+  const safeCode = escapeHtml(params.code);
+  const safeSupportEmail = escapeHtml(params.supportEmail);
+  const safeAppUrl = escapeHtml(params.appUrl);
+  const safeLogoUrl = escapeHtml(`${params.appUrl}/icon-192x192.png`);
+  const safeDomainLabel = escapeHtml(params.appUrl.replace(/^https?:\/\//, ''));
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Verify your RiskRule email</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0F172A;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#F8FAFC;padding:40px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background-color:#FFFFFF;border:1px solid #E2E8F0;border-radius:16px;overflow:hidden;">
+          <tr>
+            <td style="padding:20px 28px;border-bottom:1px solid #E2E8F0;background-color:#F8FAFC;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td valign="middle">
+                    <table role="presentation" cellpadding="0" cellspacing="0">
+                      <tr>
+                        <td valign="middle" style="padding-right:10px;">
+                          <img src="${safeLogoUrl}" alt="RiskRule Logo" width="32" height="32" style="display:block;border-radius:8px;border:1px solid #E2E8F0;" />
+                        </td>
+                        <td valign="middle" style="font-size:18px;font-weight:700;letter-spacing:-0.02em;color:#0F172A;">
+                          Risk<span style="color:#B91C1C;">Rule</span>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td align="right" valign="middle">
+                    <span style="display:inline-block;padding:4px 10px;border-radius:999px;background-color:#DCFCE7;border:1px solid #BBF7D0;font-size:11px;font-weight:600;color:#166534;">
+                      Expires in ${params.expiryMinutes} min
+                    </span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <tr>
+            <td style="padding:32px 28px 24px 28px;">
+              <h1 style="margin:0 0 12px 0;font-size:22px;font-weight:700;line-height:1.25;letter-spacing:-0.02em;color:#0F172A;">
+                Confirm your email address
+              </h1>
+              <p style="margin:0 0 20px 0;font-size:15px;line-height:1.65;color:#475569;">
+                Hi ${safeFirstName}, enter this verification code on the signup page to verify your email and activate your RiskRule account.
+              </p>
+
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#F8FAFC;border:1px solid #CBD5E1;border-radius:12px;margin-bottom:22px;">
+                <tr>
+                  <td align="center" style="padding:20px;">
+                    <p style="margin:0 0 6px 0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#64748B;">
+                      Verification Code
+                    </p>
+                    <p style="margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:30px;font-weight:700;letter-spacing:0.22em;color:#0F172A;">
+                      ${safeCode}
+                    </p>
+                  </td>
+                </tr>
+              </table>
+
+              <p style="margin:0;font-size:12.5px;line-height:1.6;color:#64748B;border-top:1px solid #E2E8F0;padding-top:16px;">
+                This verification code expires in <strong>${params.expiryMinutes} minutes</strong>. Never share this code with anyone. If you didn&apos;t request this code, you can safely ignore this email.
+              </p>
+            </td>
+          </tr>
+
+          <tr>
+            <td style="padding:20px 28px;background-color:#F8FAFC;border-top:1px solid #E2E8F0;">
+              <p style="margin:0 0 6px 0;font-size:13.5px;font-weight:600;color:#0F172A;">
+                &mdash; Team RiskRule
+              </p>
+              <p style="margin:0 0 8px 0;font-size:12px;line-height:1.6;color:#64748B;">
+                Need help? Contact
+                <a href="mailto:${safeSupportEmail}" style="color:#047857;text-decoration:none;">${safeSupportEmail}</a>
+                &middot;
+                <a href="${safeAppUrl}/privacy" style="color:#047857;text-decoration:none;">Privacy</a>
+              </p>
+              <p style="margin:0;font-size:11.5px;color:#94A3B8;">
+                &copy; ${new Date().getFullYear()} RiskRule &middot; ${safeDomainLabel}
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+/**
+ * Sends a 6-digit verification OTP during trader registration so throwaway/unowned emails cannot sign up.
+ */
+export async function sendSignupVerificationOtpEmail(input: SignupVerificationOtpEmailInput): Promise<boolean> {
+  const expiryMinutes = input.expiryMinutes ?? 10;
+  const firstName = resolveFirstName(input.name);
+  const appUrl = resolvePublicAppUrl();
+  const supportEmail = getSupportEmail();
+
+  if (!isDeliverableRecipientEmail(input.to)) {
+    return false;
+  }
+
+  const html = buildSignupVerificationOtpHtml({
+    firstName,
+    code: input.code,
+    expiryMinutes,
+    supportEmail,
+    appUrl,
+  });
+  const text = buildSignupVerificationOtpText({
+    firstName,
+    code: input.code,
+    expiryMinutes,
+    supportEmail,
+  });
+
+  return sendTransactionalEmail({
+    to: input.to,
+    subject: 'Verify your RiskRule email — verification code',
+    html,
+    text,
+    label: 'Signup verification OTP email',
+  });
+}
+
 export interface WelcomeEmailInput {
   to: string;
   name?: string | null;

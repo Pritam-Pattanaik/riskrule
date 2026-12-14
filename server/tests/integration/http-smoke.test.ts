@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
 import { after, before, test } from 'node:test';
+import nodemailer from 'nodemailer';
 import { stubPrisma } from '../helpers/stubPrisma';
 
 let server: Server | undefined;
@@ -381,8 +382,8 @@ test('POST /api/brokers/sync/:broker survives notification errors and releases l
       brokerClientBinding: { upsert: async () => ({ id: 'bind-1', isVerified: true }) },
     }),
   );
-  t.mock.method(ContextService, 'invalidateUserCache', async () => {});
-  t.mock.method(CoachMemoryWriter, 'sync', async () => {});
+  t.mock.method(ContextService, 'invalidateUserCache', async () => { });
+  t.mock.method(CoachMemoryWriter, 'sync', async () => { });
 
   let returnNeedsReauth = false;
   t.mock.method(brokerAdapterRegistry, 'getAdapter', () => ({
@@ -410,6 +411,166 @@ test('POST /api/brokers/sync/:broker survives notification errors and releases l
   const syncReauth = await fetch(`${baseUrl}/brokers/sync/dhan`, { method: 'POST', headers, body: '{}' });
   assert.equal(syncReauth.status, 401);
   assert.equal((await syncReauth.json()).needsReauth, true);
+});
+
+test('POST /api/auth/signup/send-otp and POST /api/auth/signup block disposable mail, alias duplicates, and require valid OTP', async (t) => {
+  const { cache } = await import('../../src/lib/redis');
+  const prevSmtpHost = process.env.SMTP_HOST;
+  const prevSmtpUser = process.env.SMTP_USER;
+  const prevSmtpPass = process.env.SMTP_PASS;
+  const prevFrom = process.env.SMTP_FROM_EMAIL;
+
+  process.env.SMTP_HOST = 'smtp.fixture.local';
+  process.env.SMTP_USER = 'noreply@riskrule.in';
+  process.env.SMTP_PASS = `fixture-${randomBytes(6).toString('hex')}`;
+  process.env.SMTP_FROM_EMAIL = 'noreply@riskrule.in';
+
+  const sentMessages: Array<{ to: string; subject: string; text: string }> = [];
+  t.mock.method(nodemailer, 'createTransport', () => ({
+    sendMail: async (mail: { to: string; subject: string; text: string }) => {
+      sentMessages.push(mail);
+      return { messageId: 'fixture-msg-1' };
+    },
+  }));
+
+  t.after(async () => {
+    await cache.del('signup-otp:fresh.trader@gmail.com').catch(() => { });
+    await cache.del('signup-otp-cd:fresh.trader@gmail.com').catch(() => { });
+    if (prevSmtpHost === undefined) delete process.env.SMTP_HOST; else process.env.SMTP_HOST = prevSmtpHost;
+    if (prevSmtpUser === undefined) delete process.env.SMTP_USER; else process.env.SMTP_USER = prevSmtpUser;
+    if (prevSmtpPass === undefined) delete process.env.SMTP_PASS; else process.env.SMTP_PASS = prevSmtpPass;
+    if (prevFrom === undefined) delete process.env.SMTP_FROM_EMAIL; else process.env.SMTP_FROM_EMAIL = prevFrom;
+  });
+
+  stubPrisma(t, prisma.user, 'findUnique', async ({ where }: { where: { email?: string; referralCode?: string } }) => {
+    if (where.email === 'alice@gmail.com') {
+      return { id: userId, email: 'alice@gmail.com' };
+    }
+    return null;
+  });
+  stubPrisma(t, prisma, '$queryRaw', async (_sql: TemplateStringsArray, local?: string) => {
+    if (local === 'alice') {
+      return [{ id: userId, email: 'alice@gmail.com' }];
+    }
+    return [];
+  });
+  stubPrisma(t, prisma.user, 'create', async ({ data }: { data: Record<string, unknown> }) => ({
+    id: userId,
+    email: data.email,
+    fullName: data.fullName,
+    phoneNumber: data.phoneNumber,
+    avatarUrl: null,
+    timezone: 'Asia/Kolkata',
+    role: 'USER',
+    referralCode: data.referralCode,
+    plan: 'FREE',
+    tokenVersion: 1,
+  }));
+
+  const csrf = await fetch(`${baseUrl}/auth/csrf`);
+  const { csrfToken } = await csrf.json();
+  const cookie = csrf.headers.getSetCookie().map((h) => h.split(';')[0]).join('; ');
+  const headers = { 'content-type': 'application/json', 'csrf-token': csrfToken, cookie };
+
+  // 1. Disposable domain rejected before sending OTP
+  for (const tempEmail of ['throwaway@mail.tm', 'fresh@tmailor.com']) {
+    const tempRes = await fetch(`${baseUrl}/auth/signup/send-otp`, {
+      method: 'POST', headers, body: JSON.stringify({ email: tempEmail }),
+    });
+    assert.equal(tempRes.status, 400, `Expected 400 for ${tempEmail}`);
+  }
+
+  // 1b. Invalid/VoIP/dummy phone rejected on send-otp before sending OTP email
+  for (const badPhone of ['9876543210', '+445601234567']) {
+    const badPhoneRes = await fetch(`${baseUrl}/auth/signup/send-otp`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ email: 'fresh.trader@gmail.com', phoneNumber: badPhone }),
+    });
+    assert.equal(badPhoneRes.status, 400, `Expected 400 for phone ${badPhone}`);
+  }
+
+  // 1c. Public SMS inbox, landline, and bot-dotted Gmail alias rejected on signup directly
+  for (const [badEmail, badPhone] of [
+    ['fresh.trader@gmail.com', '+12018577757'],
+    ['fresh.trader@gmail.com', '+911123456789'],
+    ['a.b.c.d.e@gmail.com', '+919820198201'],
+  ]) {
+    const badSignupRes = await fetch(`${baseUrl}/auth/signup`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        email: badEmail,
+        phoneNumber: badPhone,
+        password: 'ValidPassword1',
+        fullName: 'Fresh Trader',
+      }),
+    });
+    assert.equal(badSignupRes.status, 400, `Expected 400 for ${badEmail} / ${badPhone}`);
+  }
+  assert.equal(sentMessages.length, 0);
+
+  // 2. Gmail dot/plus alias duplicating alice@gmail.com rejected
+  const aliasRes = await fetch(`${baseUrl}/auth/signup/send-otp`, {
+    method: 'POST', headers, body: JSON.stringify({ email: 'a.l.i.c.e+promo@gmail.com' }),
+  });
+  assert.equal(aliasRes.status, 400);
+
+  // 3. Signup without OTP fails closed
+  const missingOtpRes = await fetch(`${baseUrl}/auth/signup`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      email: 'fresh.trader@gmail.com',
+      phoneNumber: '+919820198201',
+      password: 'ValidPassword1',
+      fullName: 'Fresh Trader',
+    }),
+  });
+  assert.equal(missingOtpRes.status, 400);
+  assert.equal((await missingOtpRes.json()).code, 'EMAIL_OTP_REQUIRED');
+
+  // 4. Send valid OTP to clean email & phone
+  const sendRes = await fetch(`${baseUrl}/auth/signup/send-otp`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ email: 'fresh.trader@gmail.com', fullName: 'Fresh Trader', phoneNumber: '098201-98201' }),
+  });
+  assert.equal(sendRes.status, 200);
+  assert.equal(sentMessages.length, 1);
+  const codeMatch = sentMessages[0].text.match(/\b(\d{6})\b/);
+  assert.ok(codeMatch, 'Expected 6-digit OTP in verification email');
+
+  // 5. Wrong OTP rejected
+  const wrongOtpRes = await fetch(`${baseUrl}/auth/signup`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      email: 'fresh.trader@gmail.com',
+      phoneNumber: '+919820198201',
+      password: 'ValidPassword1',
+      fullName: 'Fresh Trader',
+      emailOtp: '000000',
+    }),
+  });
+  assert.equal(wrongOtpRes.status, 400);
+
+  // 6. Valid OTP completes registration and stores canonical E.164 phone
+  const okRes = await fetch(`${baseUrl}/auth/signup`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      email: 'fresh.trader@gmail.com',
+      phoneNumber: '098201-98201',
+      password: 'ValidPassword1',
+      fullName: 'Fresh Trader',
+      emailOtp: codeMatch[1],
+    }),
+  });
+  assert.equal(okRes.status, 201);
+  const created = await okRes.json();
+  assert.equal(created.user.email, 'fresh.trader@gmail.com');
+  assert.equal(created.user.phoneNumber, '+919820198201');
 });
 
 test('POST /api/brokers/sync/:broker returns 400 when stored credential was encrypted with another key', async (t) => {
