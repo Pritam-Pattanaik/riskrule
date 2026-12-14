@@ -37,7 +37,8 @@ interface AuthState {
   loading: boolean;
   initialize: () => Promise<void>;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
-  signUp: (email: string, password: string, fullName: string, phoneNumber: string, referralCode?: string) => Promise<{ error: string | null }>;
+  requestSignupOtp: (email: string, fullName?: string, phoneNumber?: string) => Promise<{ error: string | null; resendCooldownSeconds?: number }>;
+  signUp: (email: string, password: string, fullName: string, phoneNumber: string, referralCode?: string, emailOtp?: string) => Promise<{ error: string | null }>;
   orgSignIn: (orgCode: string, identifier: string, password: string) => Promise<{ error: string | null }>;
   orgSignUp: (payload: {
     organizationName: string;
@@ -116,9 +117,29 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  signUp: async (email, password, fullName, phoneNumber, referralCode) => {
+  requestSignupOtp: async (email, fullName, phoneNumber) => {
     try {
-      const data = await api.post<{ user: Profile }>('/auth/signup', { email, password, fullName, phoneNumber, referralCode });
+      const data = await api.post<{ sent: boolean; resendCooldownSeconds?: number }>('/auth/signup/send-otp', {
+        email,
+        fullName,
+        ...(phoneNumber ? { phoneNumber } : {}),
+      });
+      return { error: null, resendCooldownSeconds: data.resendCooldownSeconds };
+    } catch (err: any) {
+      return { error: err.message };
+    }
+  },
+
+  signUp: async (email, password, fullName, phoneNumber, referralCode, emailOtp) => {
+    try {
+      const data = await api.post<{ user: Profile }>('/auth/signup', {
+        email,
+        password,
+        fullName,
+        phoneNumber,
+        referralCode,
+        ...(emailOtp ? { emailOtp } : {}),
+      });
       clearCsrfToken();
       queryClient.clear();
       try { localStorage.removeItem('token'); } catch { /* ignore */ }

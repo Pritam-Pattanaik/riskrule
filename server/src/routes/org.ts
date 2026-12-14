@@ -5,6 +5,8 @@ import { prisma } from '../db';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { requireOrgContext, requireOrgRoles, requireStudentReadScope } from '../middleware/orgAccess';
 import { sanitizeBrokerConnection } from '../lib/crypto';
+import { isDisposableEmail } from '../lib/disposableEmail';
+import { validatePhone } from '../lib/phoneValidation';
 import { evaluateDailyCompliance, getIndiaTradingDayRange, rankRedFlagStudents, RedFlagCandidate } from '../lib/orgCompliance';
 import { maskTradePnlForRole } from '../lib/orgScope';
 import {
@@ -347,11 +349,25 @@ router.get(
   },
 );
 
+const optionalOrgPhoneSchema = z
+  .string()
+  .optional()
+  .nullable()
+  .superRefine((val, ctx) => {
+    if (!val || !val.trim()) return;
+    const err = validatePhone(val);
+    if (err) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: err });
+    }
+  });
+
 const createStudentSchema = z.object({
   fullName: z.string().trim().min(2).max(80),
   orgLoginId: z.string().trim().min(2).max(40),
-  email: z.string().email().optional().nullable(),
-  phoneNumber: z.string().optional().nullable(),
+  email: z.string().email().refine((val) => !isDisposableEmail(val), {
+    message: 'Temporary or disposable email addresses are not permitted.',
+  }).optional().nullable(),
+  phoneNumber: optionalOrgPhoneSchema,
   password: z.string().optional(),
   batchIds: z.array(z.string().uuid()).optional(),
 });
@@ -395,8 +411,10 @@ const bulkStudentsSchema = z.object({
       z.object({
         fullName: z.string().trim().min(2).max(80),
         orgLoginId: z.string().trim().min(2).max(40),
-        email: z.string().email().optional().nullable(),
-        phoneNumber: z.string().optional().nullable(),
+        email: z.string().email().refine((val) => !isDisposableEmail(val), {
+          message: 'Temporary or disposable email addresses are not permitted.',
+        }).optional().nullable(),
+        phoneNumber: optionalOrgPhoneSchema,
       }),
     )
     .min(1)
@@ -660,8 +678,10 @@ const createStaffSchema = z.object({
   role: z.enum(['ORG_ADMIN', 'TEACHER', 'STAFF']),
   fullName: z.string().trim().min(2).max(80),
   orgLoginId: z.string().trim().min(2).max(40),
-  email: z.string().email(),
-  phoneNumber: z.string().optional().nullable(),
+  email: z.string().email().refine((val) => !isDisposableEmail(val), {
+    message: 'Temporary or disposable email addresses are not permitted.',
+  }),
+  phoneNumber: optionalOrgPhoneSchema,
   password: z.string().optional(),
   batchIds: z.array(z.string().uuid()).optional(),
 });

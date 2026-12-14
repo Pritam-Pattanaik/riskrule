@@ -6,7 +6,7 @@ import { AccountFormError, AccountSubmit, PasswordVisibility } from '../../compo
 import AccountEntryLayout from '../../components/layout/AccountEntryLayout';
 import { Input } from '../../components/ui/Input';
 import { isValidEmailFormat, isDisposableEmail } from '../../lib/disposableEmail';
-import { isValidPhoneNumber } from '../../lib/phoneValidation';
+import { validatePhone } from '../../lib/phoneValidation';
 
 import { useAccountValidation } from '../../components/auth/useAccountValidation';
 
@@ -29,7 +29,7 @@ export default function OrgSignup() {
   const codeValid = ORG_CODE_PATTERN.test(normalizedCode);
   const emailTrimmed = email.trim();
   const emailValid = isValidEmailFormat(emailTrimmed) && !isDisposableEmail(emailTrimmed);
-  const phoneValid = isValidPhoneNumber(phoneNumber.trim());
+  const phoneError = validatePhone(phoneNumber.trim());
   const passwordValid = password.length >= 8 && /[A-Z]/.test(password) && /[0-9]/.test(password);
 
   const validation = useAccountValidation({
@@ -37,7 +37,7 @@ export default function OrgSignup() {
     'org-code': !codeValid ? 'Use 3–24 letters, numbers, hyphens or underscores. Start with a letter or number.' : undefined,
     'org-owner-name': ownerName.trim().length < 2 ? 'Enter your full name (at least two characters).' : undefined,
     'org-email': !emailValid ? 'Enter a valid permanent email address.' : undefined,
-    'org-phone': !phoneValid ? 'Enter a mobile number with 10 to 15 digits.' : undefined,
+    'org-phone': phoneError ?? undefined,
     'org-password': !passwordValid ? 'Use at least 8 characters, one uppercase letter and one number.' : undefined,
   });
 
