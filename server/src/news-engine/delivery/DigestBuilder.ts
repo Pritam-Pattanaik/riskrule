@@ -1,16 +1,3 @@
-/**
- * Digest Builder
- *
- * Compiles the pre-market (7:30 AM IST) digest from all SCORED items
- * since the previous digest. Stores the digest in the NewsDigest table
- * and creates notifications for all watchlist users.
- *
- * Structure of a digest:
- * - Top breaking items (urgency=breaking, sorted by most sectors)
- * - Routine items grouped by sector
- * - Macro context (USD/INR, Brent, S&P)
- * - Mandatory disclaimer
- */
 
 import * as cron from 'node-cron';
 
@@ -124,7 +111,7 @@ async function buildDigest(type: 'PRE_MARKET' | 'EOD'): Promise<void> {
       priority: 'Information',
       actionLabel: 'View Digest',
       actionUrl: '/app/markets?tab=engine',
-    }).catch(() => {}); // Non-critical per user
+    }).catch(() => { }); // Non-critical per user
   }
 
   logger.info(
