@@ -70,7 +70,7 @@
       "destination": "/:page.html"
     },
     {
-      "source": "/(.*)",
+      "source": "/((?!api/|assets/|workbox-|.*\\.(?:html|css|js|mjs|json|webmanifest|xml|txt|png|jpg|jpeg|gif|webp|svg|ico|woff2?|map)$).*)",
       "destination": "/spa.html"
     }
   ]
