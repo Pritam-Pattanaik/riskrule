@@ -51,6 +51,8 @@ router.post('/', authenticate, supportTicketLimiter, async (req: AuthRequest, re
     return;
   }
 
+  const category = parsed.data.category || 'General Support';
+  const priority = parsed.data.priority || 'Medium';
   const eventId = `support:${user.id}:${crypto.randomUUID()}`;
   const result = await emitCrmSupportTicket(
     {
@@ -59,8 +61,8 @@ router.post('/', authenticate, supportTicketLimiter, async (req: AuthRequest, re
       customerEmail: user.isSyntheticEmail ? '' : user.email,
       customerPhone: user.phoneNumber || '',
       subject: parsed.data.subject,
-      category: parsed.data.category || 'General Support',
-      priority: parsed.data.priority || 'Medium',
+      category,
+      priority,
       channel: 'In-App Support',
       broker: parsed.data.broker || '',
       description: parsed.data.description,
@@ -81,6 +83,9 @@ router.post('/', authenticate, supportTicketLimiter, async (req: AuthRequest, re
     ok: true,
     ticketId: result.body?.id || null,
     code: result.body?.code || null,
+    category,
+    priority,
+    createdAt: new Date().toISOString(),
   });
 });
 

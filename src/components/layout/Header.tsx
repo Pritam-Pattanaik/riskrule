@@ -35,7 +35,7 @@ export default function Header({ onSearch, showNotifications = false }: { onSear
   const slug = location.pathname.split('/')[2] ?? '';
   const section = ['markets', 'flow', 'ai-coach'].includes(slug) ? 'Research'
     : ['trades', 'journal', 'strategies', 'vault', 'goals', 'analytics'].includes(slug) ? 'Trading journal'
-    : ['affiliate', 'settings'].includes(slug) ? 'Account' : 'Overview';
+    : ['affiliate', 'settings', 'support'].includes(slug) ? 'Account' : 'Overview';
 
   const latestSyncedAt = React.useMemo(() => {
     const times = connections

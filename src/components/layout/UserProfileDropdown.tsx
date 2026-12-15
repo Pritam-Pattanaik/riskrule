@@ -1,5 +1,5 @@
 import React from 'react';
-import { Moon, Sun, LogOut, Settings, Palette, CreditCard } from 'lucide-react';
+import { Moon, Sun, LogOut, Settings, Palette, CreditCard, LifeBuoy } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { useAuthStore } from '../../stores/authStore';
@@ -109,6 +109,14 @@ export default function UserProfileDropdown({ institute = false }: { collapsed?:
             <Settings className="w-4 h-4" />
             Settings
           </DropdownMenu.Item></>}
+
+          <DropdownMenu.Item
+            onSelect={() => navigate('/app/support')}
+            className="flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[13px] font-medium text-secondary hover:text-primary hover:bg-surface-1 transition-colors cursor-pointer outline-none select-none"
+          >
+            <LifeBuoy className="w-4 h-4 text-accent" />
+            Help &amp; Support
+          </DropdownMenu.Item>
 
           <DropdownMenu.Separator className="h-px bg-border my-1 mx-1" />
 

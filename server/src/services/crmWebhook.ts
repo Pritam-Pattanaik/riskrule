@@ -32,6 +32,7 @@ async function postSignedCrmWebhook(
   const id = eventId || crypto.randomUUID();
 
   try {
+    const timeoutMs = Number(process.env.CRM_WEBHOOK_TIMEOUT_MS) || 6000;
     const res = await fetch(`${baseUrl}${path}`, {
       method: 'POST',
       headers: {
@@ -40,7 +41,7 @@ async function postSignedCrmWebhook(
         'X-RiskRule-Event-Id': id,
       },
       body: rawBody,
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(timeoutMs),
       redirect: 'error',
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;

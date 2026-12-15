@@ -90,6 +90,10 @@ function loadPageChunk(cleanPath: string): boolean {
       void import('../components/layout/MainLayout');
       void import('../pages/Affiliate');
       return true;
+    case '/app/support':
+      void import('../components/layout/MainLayout');
+      void import('../pages/Support');
+      return true;
     case '/app/institute':
       void import('../components/layout/MainLayout');
       void import('../pages/org/StudentOrgHub');

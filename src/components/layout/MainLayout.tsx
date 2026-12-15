@@ -34,6 +34,7 @@ const Strategies = lazy(() => import('../../pages/Strategies'));
 const Settings = lazy(() => import('../../pages/Settings'));
 const Flow = lazy(() => import('../../pages/Flow'));
 const Affiliate = lazy(() => import('../../pages/Affiliate'));
+const Support = lazy(() => import('../../pages/Support'));
 const StudentOrgHub = lazy(() => import('../../pages/org/StudentOrgHub'));
 const SystemHealth = lazy(() => import('../../pages/SystemHealth'));
 
@@ -109,6 +110,7 @@ export default function MainLayout() {
                     <Route path="/settings" element={<Settings />} />
                     <Route path="/flow" element={<Flow />} />
                     <Route path="/affiliate" element={<Affiliate />} />
+                    <Route path="/support" element={<Support />} />
                     <Route path="/institute" element={<StudentOrgHub />} />
                     <Route path="/system-health" element={<SystemHealth />} />
                     <Route path="/admin/*" element={<Navigate to="/app/admin" replace />} />

@@ -4,7 +4,7 @@ import { Command } from 'cmdk';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
   LayoutDashboard, BarChart3, BookOpen, Brain, Target, Settings,
-  Plus, Moon, Palette, PenTool, TrendingUp, Search, Loader2, CornerDownLeft, Globe, Zap, Handshake
+  Plus, Moon, Palette, PenTool, TrendingUp, Search, Loader2, CornerDownLeft, Globe, Zap, Handshake, LifeBuoy
 } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { CMD_KEY } from '../../lib/osUtils';
@@ -156,11 +156,13 @@ export function CommandPalette({ open, setOpen }: { open: boolean; setOpen: (ope
                 <Item icon={Handshake} onSelect={go('/app/affiliate')}>Referrals</Item>
                 <Item icon={Settings} onSelect={go('/app/settings')}>Settings</Item>
                 <Item icon={Palette} onSelect={go('/app/settings?tab=appearance')}>Appearance</Item>
+                <Item icon={LifeBuoy} onSelect={go('/app/support')}>Help &amp; Support</Item>
               </Command.Group>
 
               <Command.Group heading="Actions" className={groupClass}>
                 <Item icon={Plus} onSelect={go('/app/trades?new=1')}>Log a trade</Item>
                 <Item icon={PenTool} onSelect={go('/app/journal')}>Open trading journal</Item>
+                <Item icon={LifeBuoy} onSelect={go('/app/support')}>Raise a support ticket</Item>
                 <Item icon={Moon} onSelect={() => run(toggleTheme)}>Switch light and dark theme</Item>
               </Command.Group>
             </Command.List>

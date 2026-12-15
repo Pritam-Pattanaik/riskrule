@@ -25,15 +25,24 @@ import { RuleDetailModal } from '../components/settings/RuleDetailModal';
 import { VoiceSettingsTab } from '../components/settings/VoiceSettingsTab';
 import AppearanceSettings from '../components/settings/AppearanceSettings';
 import PlanUpgradeSection from '../components/billing/PlanUpgradeSection';
+import {
+  RecentSupportReceipts,
+  SupportTicketForm,
+} from '../components/support/SupportTicketForm';
+import {
+  clearSupportReceipts,
+  loadSupportReceipts,
+  type SupportReceipt,
+} from '../lib/supportReceipts';
 
 const NotificationSettings = React.lazy(() => import('../components/settings/NotificationSettings'));
 
 const INSTRUMENTS = ['CE', 'PE', 'FUT', 'EQ'];
 const MARKETS = ['F&O', 'NSE', 'BSE', 'MCX'];
-const VALID_TABS = ['brokers', 'rules', 'appearance', 'voice', 'notifications', 'billing', 'profile', 'security'] as const;
+const VALID_TABS = ['brokers', 'rules', 'appearance', 'voice', 'notifications', 'billing', 'support', 'profile', 'security'] as const;
 
 export default function Settings() {
-  const { profile, signOut, updateProfile, deleteAccount, changePassword } = useAuthStore();
+  const { user, profile, signOut, updateProfile, deleteAccount, changePassword } = useAuthStore();
   const { connections, fetchConnections, removeConnection, syncConnection, syncingBrokers, updateToken, isLoading: brokersLoading, error: brokersError } = useBrokerStore();
   const { rules, fetchRules, saveRules } = useTradingRulesStore();
 
@@ -91,6 +100,11 @@ export default function Settings() {
   const [newPwd, setNewPwd] = useState('');
   const [confirmPwd, setConfirmPwd] = useState('');
   const [isUpdatingPwd, setIsUpdatingPwd] = useState(false);
+  const [supportReceipts, setSupportReceipts] = useState<SupportReceipt[]>([]);
+
+  useEffect(() => {
+    setSupportReceipts(loadSupportReceipts(user?.id));
+  }, [user?.id]);
 
   useEffect(() => {
     if (profile) {
@@ -300,6 +314,7 @@ export default function Settings() {
     { id: 'voice', label: 'Voice' },
     { id: 'notifications', label: 'Notifications' },
     { id: 'billing', label: 'Plans & Billing' },
+    { id: 'support', label: 'Help & Support' },
     { id: 'profile', label: 'Profile' },
     { id: 'security', label: 'Security' },
   ];
@@ -852,6 +867,30 @@ export default function Settings() {
       {activeTab === 'billing' && (
         <div className="space-y-6 animate-fadeIn">
           <PlanUpgradeSection />
+        </div>
+      )}
+
+      {/* TAB: HELP & SUPPORT */}
+      {activeTab === 'support' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(260px,1fr)] animate-fadeIn">
+          <div className="card p-6 sm:p-7 space-y-5">
+            <div className="border-b border-border pb-4">
+              <h4 className="font-display font-bold text-base text-primary">Raise a Support Ticket</h4>
+              <p className="text-xs text-tertiary mt-1">
+                Submit an issue directly to the RiskRule Support Desk with your account details attached.
+              </p>
+            </div>
+            <SupportTicketForm
+              onSuccess={(receipt) => setSupportReceipts((prev) => [receipt, ...prev].slice(0, 20))}
+            />
+          </div>
+          <RecentSupportReceipts
+            receipts={supportReceipts}
+            onClear={() => {
+              clearSupportReceipts(user?.id);
+              setSupportReceipts([]);
+            }}
+          />
         </div>
       )}
 

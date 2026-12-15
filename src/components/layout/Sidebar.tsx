@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   TrendingUp, LayoutDashboard, BarChart3, BookOpen, Brain,
   Target, Settings, Shield, ScrollText, Globe, Zap, Building2,
-  ChevronLeft, ChevronRight, X, Search, Bell, Handshake, CreditCard
+  ChevronLeft, ChevronRight, X, Search, Bell, Handshake, CreditCard, LifeBuoy
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { useUIStore } from '../../stores/uiStore';
@@ -125,6 +125,7 @@ function SidebarBody({ expanded, onSearch, onNavigate, onClose, mobile }: {
             badge: !organization && (!profile?.plan || profile.plan === 'FREE') ? 'Upgrade' : undefined,
           },
           { name: 'Settings', path: '/app/settings', icon: Settings },
+          { name: 'Support', path: '/app/support', icon: LifeBuoy },
         ],
       },
     ];
