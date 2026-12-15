@@ -1,4 +1,5 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { access, readFile, writeFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { generateSW } from 'workbox-build';
 
@@ -17,6 +18,7 @@ if (!metadataSlot.test(template) || !template.includes(rootSlot)) {
 }
 
 const withMetadata = path => template.replace(metadataSlot, () => renderMetadata(path));
+const renderedHtmlFiles = ['spa.html'];
 await writeFile(new URL('spa.html', dist), withMetadata('/app'));
 
 for (const path of publicPaths) {
@@ -24,6 +26,20 @@ for (const path of publicPaths) {
   const app = await renderPage(path);
   const html = withMetadata(path).replace(rootSlot, () => `<div id="root" data-prerender-path="${path}">${app}</div>`);
   await writeFile(new URL(file, dist), html);
+  renderedHtmlFiles.push(file);
+}
+
+// Verify every /assets/... reference in prerendered HTML exists in dist/assets/
+for (const file of renderedHtmlFiles) {
+  const html = await readFile(new URL(file, dist), 'utf8');
+  const assetRefs = [...html.matchAll(/(?:src|href)="\/assets\/([^"?#]+)"/g)].map(m => m[1]);
+  for (const assetName of new Set(assetRefs)) {
+    try {
+      await access(new URL(`assets/${assetName}`, dist), fsConstants.F_OK);
+    } catch {
+      throw new Error(`Prerendered ${file} references missing /assets/${assetName} in dist/assets/`);
+    }
+  }
 }
 
 const urls = publicUrls.map(url => `  <url><loc>${url}</loc></url>`).join('\n');
@@ -41,7 +57,7 @@ const { count, size, warnings } = await generateSW({
   dontCacheBustURLsMatching: /^assets\/[A-Za-z0-9_-]{8,}\./,
   globPatterns: [
     'spa.html',
-    'assets/**/*.{js,css}',
+    'assets/**/*.{js,css,png,svg}',
     'manifest.webmanifest',
     'favicon.png',
     'icon-192x192.png',
@@ -66,9 +82,10 @@ const { count, size, warnings } = await generateSW({
         request.mode === 'navigate' &&
         url.origin === self.location.origin &&
         /^\/(?:|workspace|features|ai-coach|prop-traders|pricing|faq|changelog|about|privacy|cookie-policy|terms)$/.test(url.pathname),
-      handler: 'StaleWhileRevalidate',
+      handler: 'NetworkFirst',
       options: {
         cacheName: 'riskrule-public-pages',
+        networkTimeoutSeconds: 3,
         expiration: {
           maxEntries: 24,
           maxAgeSeconds: 24 * 60 * 60,

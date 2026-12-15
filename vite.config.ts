@@ -48,6 +48,7 @@ export default defineConfig(({ isSsrBuild, mode }) => ({
       output: {
         entryFileNames: '[name].mjs',
         chunkFileNames: 'assets/[name]-[hash].mjs',
+        assetFileNames: 'assets/[hash][extname]',
       },
     },
   } : {

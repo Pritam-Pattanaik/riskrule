@@ -29,7 +29,6 @@
     "@prisma/adapter-pg": "6.19.3",
     "@prisma/client": "^6.10.0",
     "@sentry/node": "^10.67.0",
-    "@sentry/profiling-node": "^10.67.0",
     "@types/cookie-parser": "^1.4.10",
     "@types/morgan": "^1.9.10",
     "@types/nodemailer": "^8.0.1",
