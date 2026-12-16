@@ -10,7 +10,12 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+build
+coverage
+.vercel
 *.local
+crm/data/
+crm/backups/
 
 # Editor directories and files
 .vscode/*
@@ -31,3 +36,4 @@ server/.env.*
 # Allow placeholder-only example env files
 !.env.example
 !server/.env.example
+!crm/.env.example
