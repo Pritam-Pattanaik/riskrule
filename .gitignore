@@ -13,6 +13,7 @@ dist-ssr
 build
 coverage
 .vercel
+.vite
 *.local
 crm/data/
 crm/backups/
@@ -31,9 +32,12 @@ crm/backups/
 .env.*
 server/.env
 server/.env.*
+website/server/.env
+website/server/.env.*
 .agents/
 
 # Allow placeholder-only example env files
 !.env.example
-!server/.env.example
+!website/.env.example
+!website/server/.env.example
 !crm/.env.example

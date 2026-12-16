@@ -29,14 +29,15 @@ jobs:
         with:
           node-version: 22
       - name: Install server deps
-        run: npm --prefix server ci
-      - name: Install root deps (eslint)
-        run: npm ci --ignore-scripts
+        run: npm --prefix website/server ci
+      - name: Install website deps (eslint)
+        run: npm --prefix website ci --ignore-scripts
       - name: Security regression tests
-        working-directory: server
+        working-directory: website/server
         run: npm test
       - name: Real Express route smoke tests
-        working-directory: server
+        working-directory: website/server
         run: npm run test:integration
       - name: Lint guard - no hardcoded secret fallbacks
+        working-directory: website
         run: npx eslint server/src tests --quiet --rule '{"no-console":"off"}' || (echo "::error::ESLint errors (including the hardcoded-secret guard)"; exit 1)
