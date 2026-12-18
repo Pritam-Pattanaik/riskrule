@@ -1,4 +1,4 @@
-import { access, readFile, writeFile } from 'node:fs/promises';
+import { access, copyFile, readFile, writeFile } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { generateSW } from 'workbox-build';
@@ -42,9 +42,22 @@ for (const file of renderedHtmlFiles) {
   }
 }
 
-const urls = publicUrls.map(url => `  <url><loc>${url}</loc></url>`).join('\n');
-await writeFile(new URL('sitemap.xml', dist),
-  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`);
+const staticSitemap = new URL('../public/sitemap.xml', import.meta.url);
+let hasStaticSitemap = false;
+try {
+  await access(staticSitemap, fsConstants.F_OK);
+  hasStaticSitemap = true;
+} catch {
+  // No static public/sitemap.xml present; fall back to generating from publicUrls.
+}
+
+if (hasStaticSitemap) {
+  await copyFile(staticSitemap, new URL('sitemap.xml', dist));
+} else {
+  const urls = publicUrls.map(url => `  <url><loc>${url}</loc></url>`).join('\n');
+  await writeFile(new URL('sitemap.xml', dist),
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`);
+}
 
 const { count, size, warnings } = await generateSW({
   globDirectory: fileURLToPath(dist),
@@ -112,4 +125,4 @@ const { count, size, warnings } = await generateSW({
 if (warnings.length > 0) {
   console.warn('Service worker warnings:', warnings);
 }
-console.log(`Prerendered ${publicPaths.length} public pages, generated sitemap.xml, and built sw.js (${count} precached files, ${(size / 1024).toFixed(1)} KB)`);
+console.log(`Prerendered ${publicPaths.length} public pages, ${hasStaticSitemap ? 'preserved public/sitemap.xml' : 'generated sitemap.xml'}, and built sw.js (${count} precached files, ${(size / 1024).toFixed(1)} KB)`);
