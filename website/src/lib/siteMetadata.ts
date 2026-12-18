@@ -1,6 +1,6 @@
 import { HOME_FAQS, HOME_SEO_METADATA } from './homeSeoContent';
 
-const siteUrl = 'https://www.riskrule.in';
+const siteUrl = 'https://riskrule.in';
 const previewImage = `${siteUrl}/og-image.png`;
 const previewImageAlt = 'RiskRule — Trading Journal, Rule Tracker & Lunar AI Coach';
 
