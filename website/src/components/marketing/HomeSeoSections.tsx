@@ -841,72 +841,51 @@ export function HomePricingSection() {
         </Reveal>
 
         <StaggerContainer className="mx-auto grid max-w-lg gap-5 lg:max-w-none lg:grid-cols-3" staggerChildren={0.08}>
-          {HOME_PRICING_CONTENT.plans.map((plan) => {
-            const dark = Boolean(plan.featured);
-            return (
-              <StaggerItem key={plan.heading} className="h-full">
-                <HoverLift
+          {HOME_PRICING_CONTENT.plans.map((plan) => (
+            <StaggerItem key={plan.heading} className="h-full">
+              <HoverLift
+                className={cn(
+                  card,
+                  hoverSurface,
+                  'relative flex h-full min-w-0 flex-col overflow-hidden p-6 lg:p-8',
+                )}
+              >
+                <h3 className="font-display text-2xl font-semibold tracking-tight text-primary">
+                  {plan.heading}
+                </h3>
+                <p className="mt-3 text-pretty text-base text-secondary">
+                  {plan.description}
+                </p>
+                {'billingNote' in plan && plan.billingNote && (
+                  <p className="mt-4 border-b border-primary/10 pb-4 font-mono-stat text-sm font-medium text-primary">
+                    {plan.billingNote}
+                  </p>
+                )}
+
+                <ul
                   className={cn(
-                    'relative flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border p-6 shadow-card lg:p-8',
-                    dark ? 'ink border-white/10' : cn(hoverSurface, 'border-primary/10 bg-surface'),
+                    'flex flex-col gap-3',
+                    'billingNote' in plan && plan.billingNote ? 'mt-5' : 'mt-6 border-t border-primary/10 pt-5',
                   )}
                 >
-                  {dark && (
-                    <div
-                      className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-[var(--brand-green)]/15 blur-3xl"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <h3
-                    className={cn(
-                      'relative font-display text-2xl font-semibold tracking-tight',
-                      dark ? 'text-white' : 'text-primary',
-                    )}
-                  >
-                    {plan.heading}
-                  </h3>
-                  <p className={cn('relative mt-3 text-pretty text-base', dark ? 'text-slate-300' : 'text-secondary')}>
-                    {plan.description}
-                  </p>
-                  {plan.billingNote && (
-                    <p
-                      className={cn(
-                        'relative mt-4 border-b pb-4 font-mono-stat text-sm font-medium',
-                        dark ? 'ink-line text-slate-200' : 'border-primary/10 text-primary',
-                      )}
+                  {plan.features.map((feat) => (
+                    <li
+                      key={feat}
+                      className="flex items-start gap-3 text-[15px] leading-6 text-secondary"
                     >
-                      {plan.billingNote}
-                    </p>
-                  )}
-
-                  <ul
-                    className={cn(
-                      'relative flex flex-col gap-3',
-                      plan.billingNote ? 'mt-5' : 'mt-6 border-t border-primary/10 pt-5',
-                    )}
-                  >
-                    {plan.features.map((feat) => (
-                      <li
-                        key={feat}
-                        className={cn(
-                          'flex items-start gap-3 text-[15px] leading-6',
-                          dark ? 'text-slate-200' : 'text-secondary',
-                        )}
-                      >
-                        <Check
-                          size={17}
-                          strokeWidth={2.5}
-                          className={cn('mt-[3px] shrink-0', dark ? 'text-[var(--brand-green)]' : 'text-accent')}
-                          aria-hidden="true"
-                        />
-                        <span>{feat}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </HoverLift>
-              </StaggerItem>
-            );
-          })}
+                      <Check
+                        size={17}
+                        strokeWidth={2.5}
+                        className="mt-[3px] shrink-0 text-accent"
+                        aria-hidden="true"
+                      />
+                      <span>{feat}</span>
+                    </li>
+                  ))}
+                </ul>
+              </HoverLift>
+            </StaggerItem>
+          ))}
         </StaggerContainer>
 
         <Reveal delay={0.1}>

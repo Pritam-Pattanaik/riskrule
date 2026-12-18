@@ -13,7 +13,6 @@ export interface SeoPlanItem {
   description: string;
   billingNote?: string;
   features: readonly string[];
-  featured?: boolean;
 }
 
 export const HOME_SEO_METADATA = {
@@ -377,7 +376,6 @@ export const HOME_PRICING_CONTENT = {
       heading: 'PRO – ₹1,199/month',
       description: 'For traders who want more advanced trading insights, analytics and tools.',
       billingNote: '₹14,388 billed yearly',
-      featured: true,
       features: [
         'Trade journal and session analytics',
         '3 Lunar AI chat messages a day',

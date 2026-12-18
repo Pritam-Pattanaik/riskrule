@@ -140,22 +140,17 @@ export default function PricingSection({ showCompareLink = true }: { showCompare
               : `${monthlyAmount} ${billingOptions[0].period}`
             : '₹0 a month';
           const busy = isCheckoutLoading && pendingPlan === plan.name;
-          const dark = plan.name === 'PRO';
+          const isHighlighted = plan.name === 'PRO';
           return (
             <article
               key={plan.name}
-              className={cn(
-                'flex min-w-0 flex-col rounded-2xl border p-6 shadow-card lg:p-8',
-                dark
-                  ? 'ink border-white/10'
-                  : 'border-primary/10 bg-surface'
-              )}
+              className="flex min-w-0 flex-col rounded-2xl border border-primary/10 bg-surface p-6 shadow-card lg:p-8"
             >
               <div className="flex-1">
-                <h3 className={cn('font-display text-xl font-semibold tracking-tight', dark ? 'text-white' : 'text-primary')}>{plan.name}</h3>
-                <p className={cn('mt-2 text-pretty text-base lg:min-h-12', dark ? 'text-slate-300' : 'text-secondary')}>{plan.desc}</p>
+                <h3 className="font-display text-xl font-semibold tracking-tight text-primary">{plan.name}</h3>
+                <p className="mt-2 text-pretty text-base text-secondary lg:min-h-12">{plan.desc}</p>
 
-                <div className={cn('mt-6 border-b pb-5', dark ? 'ink-line' : 'border-primary/10')}>
+                <div className="mt-6 border-b border-primary/10 pb-5">
                   <p aria-live="polite" aria-atomic="true" className="sr-only">
                     {plan.name} {priceAnnouncement}
                   </p>
@@ -163,13 +158,13 @@ export default function PricingSection({ showCompareLink = true }: { showCompare
                     <div className={cn(prices && 'motion-safe:transition-transform motion-safe:duration-300 motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)]', prices && yearly && '-translate-y-1/2')}>
                       {(prices ? billingOptions : [{ cycle: 'free', period: 'a month' }] as const).map(option => (
                         <div key={option.cycle} className="h-16">
-                          <span className={cn('block font-mono-stat text-4xl font-medium tracking-tight tabular-nums', dark ? 'text-white' : 'text-primary')}>
+                          <span className="block font-mono-stat text-4xl font-medium tracking-tight tabular-nums text-primary">
                             {option.cycle === 'annual' ? annualMonthlyAmount : monthlyAmount}
                             {option.cycle === 'annual' && (
-                              <span className="ml-2 text-sm font-medium text-slate-300">/ month</span>
+                              <span className="ml-2 text-sm font-medium text-secondary">/ month</span>
                             )}
                           </span>
-                          <span className={cn('mt-1 block text-sm', dark ? 'text-slate-400' : 'text-tertiary')}>
+                          <span className="mt-1 block text-sm text-tertiary">
                             {option.cycle === 'annual' ? annualPeriod : option.period}
                           </span>
                         </div>
@@ -180,11 +175,11 @@ export default function PricingSection({ showCompareLink = true }: { showCompare
 
                 <ul className="mt-6 flex flex-col gap-3">
                   {plan.features.map(feat => (
-                    <li key={feat} className={cn('flex items-start gap-3 text-[15px] leading-6', dark ? 'text-slate-200' : 'text-secondary')}>
+                    <li key={feat} className="flex items-start gap-3 text-[15px] leading-6 text-secondary">
                       <Check
                         size={17}
                         strokeWidth={2.5}
-                        className={cn('mt-[3px] shrink-0', dark ? 'text-[var(--brand-green)]' : 'text-accent')}
+                        className="mt-[3px] shrink-0 text-accent"
                         aria-hidden="true"
                       />
                       <span>{feat}</span>
@@ -197,7 +192,7 @@ export default function PricingSection({ showCompareLink = true }: { showCompare
                 onClick={() => handlePlanCTA(plan.name)}
                 disabled={isCheckoutLoading && plan.name !== 'Starter'}
                 aria-busy={busy}
-                className={cn('mt-6 w-full disabled:opacity-60', dark ? btnPrimary : btnSecondary)}
+                className={cn('mt-6 w-full disabled:opacity-60', isHighlighted ? btnPrimary : btnSecondary)}
               >
                 {busy && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
                 {busy
