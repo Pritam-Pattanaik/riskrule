@@ -1,0 +1,31 @@
+name: CRM CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crm/**"
+      - ".github/workflows/crm.yml"
+  pull_request:
+    paths:
+      - "crm/**"
+      - ".github/workflows/crm.yml"
+
+jobs:
+  test-sqlite:
+    name: CRM SQLite tests & benchmark
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: crm/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: node scripts/benchmark.mjs 2000 3
+
