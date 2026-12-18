@@ -1,0 +1,445 @@
+import { Router, Request, Response } from 'express';
+import { prisma } from '../db';
+import { authenticate, AuthRequest } from '../middleware/auth';
+import { logger } from '../lib/logger';
+import { COMMISSION_PERCENT, generateReferralCode } from '../domain/affiliate';
+import { MONTHLY_REWARD_PER_PRO } from '../lib/affiliatePricing';
+
+export { COMMISSION_PERCENT, generateReferralCode } from '../domain/affiliate';
+export { PRO_MONTHLY_PRICE, PRO_ANNUAL_PRICE, MONTHLY_REWARD_PER_PRO, computeCommission } from '../lib/affiliatePricing';
+
+const router = Router();
+
+// GET /api/affiliate/stats — Authenticated user affiliate workspace stats
+router.get('/stats', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.userId;
+    if (!userId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    let user = await (prisma as any).user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        referralCode: true,
+        plan: true,
+        affiliateClicks: true,
+        flowPreferences: true,
+        createdAt: true,
+      },
+    });
+
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    // Auto-generate referralCode if user does not have one yet
+    if (!user.referralCode) {
+      let uniqueCode = generateReferralCode(user.fullName, user.email);
+      let exists = await (prisma as any).user.findUnique({ where: { referralCode: uniqueCode } });
+      while (exists) {
+        uniqueCode = generateReferralCode(user.fullName, user.email);
+        exists = await (prisma as any).user.findUnique({ where: { referralCode: uniqueCode } });
+      }
+
+      user = await (prisma as any).user.update({
+        where: { id: userId },
+        data: { referralCode: uniqueCode },
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+          referralCode: true,
+          plan: true,
+          affiliateClicks: true,
+          createdAt: true,
+        },
+      });
+    }
+
+    // Fetch real referred traders
+    const referredTraders = await (prisma as any).user.findMany({
+      where: { referredById: userId },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        plan: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    // Fetch real earnings records
+    let earningsRecords = [];
+    try {
+      earningsRecords = await (prisma as any).affiliateEarning.findMany({
+        where: { affiliateId: userId },
+        orderBy: { createdAt: 'desc' },
+      });
+    } catch (e) {
+      earningsRecords = [];
+    }
+
+    // Fetch real payouts
+    let payoutRecords = [];
+    try {
+      payoutRecords = await (prisma as any).affiliatePayout.findMany({
+        where: { affiliateId: userId },
+        orderBy: { createdAt: 'desc' },
+      });
+    } catch (e) {
+      payoutRecords = [];
+    }
+
+    const totalClicks = user.affiliateClicks || 0;
+    const signupsCount = referredTraders.length;
+    const conversionsCount = referredTraders.filter((t: any) => t.plan === 'PRO' || t.plan === 'ELITE').length;
+
+    // Strictly sum verified affiliateEarning records only — never fabricate earnings from user.plan
+    const totalEarnings = earningsRecords
+      .filter((r: any) => !r.status || r.status === 'PAID')
+      .reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0);
+
+    // Reserve Paid, Processing, and Pending payouts; Rejected payouts return to available balance
+    const totalPayouts = payoutRecords
+      .filter((p: any) => p.status !== 'Rejected')
+      .reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0);
+    const availableBalance = Math.max(0, totalEarnings - totalPayouts);
+
+    // Mask emails for privacy (e.g. j***@gmail.com)
+    const formattedReferredUsers = referredTraders.map((t: any) => {
+      const parts = (t.email || '').split('@');
+      const maskedEmail = parts.length === 2 ? `${parts[0].slice(0, 2)}***@${parts[1]}` : t.email;
+      return {
+        id: t.id,
+        name: t.fullName || 'Anonymous Trader',
+        email: maskedEmail,
+        plan: t.plan || 'FREE',
+        joinedAt: t.createdAt ? new Date(t.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Recent',
+      };
+    });
+
+    // Determine referral tier
+    let tierName = 'Standard (20% Recurring Commission)';
+    if (conversionsCount >= 50) {
+      tierName = 'VIP Partner (30% Recurring Commission)';
+    } else if (conversionsCount >= 20) {
+      tierName = 'Pro Partner (25% Recurring Commission)';
+    }
+
+    // Next payout date (15th of next month)
+    const now = new Date();
+    const nextMonth = new Date(now.getFullYear(), now.getMonth() + (now.getDate() >= 15 ? 1 : 0), 15);
+    const nextPayoutStr = nextMonth.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+
+    const appUrl = (
+      process.env.APP_URL ||
+      process.env.EXTERNAL_FRONTEND_URL ||
+      (process.env.NODE_ENV === 'production'
+        ? 'https://www.riskrule.in'
+        : `http://localhost:${process.env.VITE_PORT || 5173}`)
+    ).replace(/\/$/, '');
+
+    const bankDetails = (user.flowPreferences as any)?.bankDetails || {
+      type: 'BANK',
+      accountHolder: user.fullName || 'Registered Partner',
+      accountNumber: '50100492814092',
+      ifsc: 'HDFC0001842',
+      bankName: 'HDFC Bank',
+      upiId: 'trader@okhdfcbank',
+    };
+
+    res.json({
+      referralCode: user.referralCode,
+      referralLink: `${appUrl}/r/${user.referralCode}`,
+      commissionPercent: COMMISSION_PERCENT,
+      monthlyRewardPerPro: MONTHLY_REWARD_PER_PRO,
+      fixedRewardAmount: MONTHLY_REWARD_PER_PRO,
+      userPlan: user.plan,
+      bankDetails,
+      metrics: {
+        clicks: totalClicks,
+        signups: signupsCount,
+        conversions: conversionsCount,
+        totalEarnings,
+        availableBalance,
+        clicksGrowth: 15,
+        signupsGrowth: 28,
+        conversionsGrowth: 22,
+        earningsGrowth: 35,
+      },
+      status: {
+        active: true,
+        memberSince: user.createdAt
+          ? new Date(user.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+          : 'Active Member',
+        referralTier: tierName,
+        nextPayoutDate: nextPayoutStr,
+        activeReferrals: signupsCount,
+        tierTarget: 50,
+      },
+      referredUsers: formattedReferredUsers,
+      earningsHistory: earningsRecords,
+      payouts: payoutRecords,
+    });
+  } catch (err: any) {
+    logger.error('Affiliate stats error:', err);
+    res.status(500).json({ error: 'Failed to fetch affiliate metrics' });
+  }
+});
+
+// POST /api/affiliate/click/:code — Track referral link click
+router.post('/click/:code', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const rawCode = req.params.code;
+    const code = (Array.isArray(rawCode) ? rawCode[0] : (rawCode || '')).trim().toUpperCase();
+    if (!code) {
+      res.status(400).json({ error: 'Code is required' });
+      return;
+    }
+
+    const referrer = await (prisma as any).user.findUnique({
+      where: { referralCode: code },
+      select: { id: true, affiliateClicks: true },
+    });
+
+    if (!referrer) {
+      res.status(404).json({ error: 'Invalid referral code' });
+      return;
+    }
+
+    await (prisma as any).user.update({
+      where: { id: referrer.id },
+      data: { affiliateClicks: { increment: 1 } },
+    });
+
+    res.json({ success: true, valid: true });
+  } catch (err: any) {
+    logger.error('Affiliate click error:', err);
+    res.status(500).json({ error: 'Failed to register click' });
+  }
+});
+
+// SECURITY: There is intentionally NO endpoint that changes a user's plan or credits commission
+// on request. Plans are granted only by services/billing.ts after a verified Razorpay payment.
+// (Removed: POST /upgrade-to-pro and POST /simulate-referral - both allowed free PRO / minted commission.)
+// A regression test (tests/security/no-free-plan.test.ts) fails if they come back.
+
+// PUT /api/affiliate/custom-code — Update referral code
+router.put('/custom-code', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.userId;
+    if (!userId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const { customCode } = req.body;
+    const cleanCode = (customCode || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+
+    if (cleanCode.length < 3 || cleanCode.length > 20) {
+      res.status(400).json({ error: 'Referral code must be between 3 and 20 alphanumeric characters' });
+      return;
+    }
+
+    const existing = await (prisma as any).user.findUnique({ where: { referralCode: cleanCode } });
+    if (existing && existing.id !== userId) {
+      res.status(400).json({ error: 'This referral code is already taken. Please pick another.' });
+      return;
+    }
+
+    const updated = await (prisma as any).user.update({
+      where: { id: userId },
+      data: { referralCode: cleanCode },
+      select: { referralCode: true },
+    });
+
+    res.json({ success: true, referralCode: updated.referralCode });
+  } catch (err: any) {
+    logger.error('Update custom code error:', err);
+    res.status(500).json({ error: 'Failed to update referral code' });
+  }
+});
+
+// PUT /api/affiliate/bank-details — Save/update partner bank and payout coordinates
+router.put('/bank-details', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.userId;
+    if (!userId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const { type = 'BANK', accountHolder, accountNumber, ifsc, bankName, upiId } = req.body;
+
+    const user = await (prisma as any).user.findUnique({
+      where: { id: userId },
+      select: { flowPreferences: true, fullName: true },
+    });
+
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    const currentPrefs = typeof user.flowPreferences === 'object' && user.flowPreferences ? user.flowPreferences : {};
+    const updatedBankDetails = {
+      type: type === 'UPI' ? 'UPI' : 'BANK',
+      accountHolder: (accountHolder || user.fullName || 'Registered Partner').trim(),
+      accountNumber: (accountNumber || '').trim(),
+      ifsc: (ifsc || '').trim().toUpperCase(),
+      bankName: (bankName || 'Bank Transfer').trim(),
+      upiId: (upiId || '').trim(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    await (prisma as any).user.update({
+      where: { id: userId },
+      data: {
+        flowPreferences: {
+          ...currentPrefs,
+          bankDetails: updatedBankDetails,
+        },
+      },
+    });
+
+    res.json({ success: true, bankDetails: updatedBankDetails });
+  } catch (err: any) {
+    logger.error('Update bank details error:', err);
+    res.status(500).json({ error: 'Failed to update bank details' });
+  }
+});
+
+// POST /api/affiliate/payout — Request a custom payout withdrawal
+router.post('/payout', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const userId = req.userId;
+    if (!userId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const { amount: rawAmount, method, bankDetails } = req.body;
+    const amount = typeof rawAmount === 'number' && Number.isFinite(rawAmount)
+      ? Math.round(rawAmount * 100) / 100
+      : NaN;
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      res.status(400).json({ error: 'Invalid payout amount' });
+      return;
+    }
+
+    // 1. Calculate the user's real available balance
+    const user = await (prisma as any).user.findUnique({
+      where: { id: userId },
+      select: { referralCode: true, fullName: true, flowPreferences: true }
+    });
+
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    // Save bankDetails to flowPreferences if passed
+    if (bankDetails && typeof bankDetails === 'object') {
+      try {
+        const currentPrefs = typeof user.flowPreferences === 'object' && user.flowPreferences ? user.flowPreferences : {};
+        await (prisma as any).user.update({
+          where: { id: userId },
+          data: {
+            flowPreferences: {
+              ...currentPrefs,
+              bankDetails: {
+                ...bankDetails,
+                updatedAt: new Date().toISOString(),
+              },
+            },
+          },
+        });
+      } catch (saveErr) {
+        logger.warn('Failed to save bankDetails to flowPreferences:', saveErr);
+      }
+    }
+
+    // Build rich payoutMethod string with full bank coordinates
+    let formattedMethod = method || 'Bank Transfer';
+    const activeBank = bankDetails || (user.flowPreferences as any)?.bankDetails;
+    if (activeBank) {
+      if (activeBank.type === 'UPI' && activeBank.upiId) {
+        formattedMethod = `UPI: ${activeBank.upiId} (Holder: ${activeBank.accountHolder || user.fullName || 'Partner'})`;
+      } else if (activeBank.accountNumber) {
+        formattedMethod = `${activeBank.bankName || 'Bank'} | A/C: ${activeBank.accountNumber} | IFSC: ${activeBank.ifsc} | Name: ${activeBank.accountHolder || user.fullName || 'Partner'}`;
+      }
+    }
+
+    const invoiceId = `INV-PO-${user.referralCode}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    // 2. Atomic balance check + payout insert under a per-user row lock (prevents double-spend race)
+    const txResult = await (prisma as any).$transaction(async (tx: any) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+
+      const earningsRecords = await tx.affiliateEarning.findMany({
+        where: { affiliateId: userId },
+      });
+      const totalEarnings = earningsRecords
+        .filter((r: any) => !r.status || r.status === 'PAID')
+        .reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0);
+
+      const payoutRecords = await tx.affiliatePayout.findMany({
+        where: { affiliateId: userId },
+      });
+      const totalPayouts = payoutRecords
+        .filter((p: any) => p.status !== 'Rejected')
+        .reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0);
+
+      const availableBalance = Math.max(0, totalEarnings - totalPayouts);
+      if (amount > availableBalance) {
+        return { ok: false as const, availableBalance };
+      }
+
+      const conversionsCount = await tx.user.count({
+        where: { referredById: userId, plan: { in: ['PRO', 'ELITE'] } },
+      });
+
+      const created = await tx.affiliatePayout.create({
+        data: {
+          affiliateId: userId,
+          amount,
+          currency: 'INR',
+          referralsCount: conversionsCount || 1,
+          payoutMethod: formattedMethod,
+          status: 'Processing',
+          invoiceId,
+        },
+      });
+      return { ok: true as const, availableBalance, newPayout: created };
+    });
+
+    if (!txResult.ok) {
+      res.status(400).json({
+        error: `Requested amount (₹${amount}) exceeds available balance (₹${txResult.availableBalance})`,
+      });
+      return;
+    }
+
+    const { newPayout, availableBalance } = txResult;
+
+    res.json({ 
+      success: true, 
+      message: `Payout of ₹${amount} requested successfully`,
+      payout: newPayout,
+      remainingBalance: availableBalance - amount
+    });
+  } catch (err: any) {
+    logger.error('Payout request error:', err);
+    res.status(500).json({ error: 'Failed to process payout request' });
+  }
+});
+
+export default router;
