@@ -1,12 +1,11 @@
+import { HOME_FAQS, HOME_SEO_METADATA } from './homeSeoContent';
+
 const siteUrl = 'https://www.riskrule.in';
 const previewImage = `${siteUrl}/og-image.png`;
 const previewImageAlt = 'RiskRule — Trading Journal, Rule Tracker & Lunar AI Coach';
 
 export const publicPages = {
-  '/': {
-    title: 'Trading Journal for Active Traders | RiskRule',
-    description: 'Import trades or log them by hand, see net P&L after charges, and review setups and risk limits. Start a free RiskRule trading journal.',
-  },
+  '/': HOME_SEO_METADATA,
   '/workspace': {
     title: 'Trading Journal Workspace | RiskRule',
     description: 'Explore how RiskRule brings trade history, performance charts, and trading reviews into one workspace.',
@@ -99,12 +98,26 @@ export function getPageMetadata(pathname: string) {
     title,
     canonical,
     meta: buildSocialMeta(title, description, canonical),
-    structuredData: path === '/' ? {
-      '@context': 'https://schema.org',
-      '@type': 'WebSite',
-      name: 'RiskRule',
-      url: canonical,
-      description,
-    } : undefined,
+    structuredData: path === '/' ? [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'WebSite',
+        name: 'RiskRule',
+        url: canonical,
+        description,
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'FAQPage',
+        mainEntity: HOME_FAQS.map(({ question, answer }) => ({
+          '@type': 'Question',
+          name: question,
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: answer,
+          },
+        })),
+      },
+    ] : undefined,
   };
 }

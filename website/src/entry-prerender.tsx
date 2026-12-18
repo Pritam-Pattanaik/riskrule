@@ -13,6 +13,7 @@ export const publicUrls = publicPaths.map(path => getPageMetadata(path).canonica
 
 export function renderMetadata(path: string) {
   const { title, canonical, meta, structuredData } = getPageMetadata(path);
+  const schemas = Array.isArray(structuredData) ? structuredData : structuredData ? [structuredData] : [];
   return renderToStaticMarkup(
     <>
       <title>{title}</title>
@@ -20,13 +21,14 @@ export function renderMetadata(path: string) {
       {Object.entries(meta).map(([key, content]) => content && (
         <meta key={key} data-page-metadata {...(key.startsWith('og:') ? { property: key } : { name: key })} content={content} />
       ))}
-      {structuredData && (
+      {schemas.map((schema, index) => (
         <script
+          key={index}
           type="application/ld+json"
           data-page-metadata
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replaceAll('<', '\\u003c') }}
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(schema).replaceAll('<', '\\u003c') }}
         />
-      )}
+      ))}
     </>,
   );
 }

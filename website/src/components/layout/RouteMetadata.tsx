@@ -24,10 +24,11 @@ export function RouteMetadata() {
       tag.href = canonical;
       tags.append(tag);
     }
-    if (structuredData) {
+    const schemas = Array.isArray(structuredData) ? structuredData : structuredData ? [structuredData] : [];
+    for (const schema of schemas) {
       const tag = document.createElement('script');
       tag.type = 'application/ld+json';
-      tag.textContent = JSON.stringify(structuredData);
+      tag.textContent = JSON.stringify(schema);
       tags.append(tag);
     }
     Array.from(tags.children).forEach(tag => tag.setAttribute('data-page-metadata', ''));
