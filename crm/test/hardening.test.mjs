@@ -308,3 +308,39 @@ test("backup keeps only the newest copies and verifies each one", async (t) => {
   await assert.rejects(backupDatabase(join(dir, "missing.sqlite"), out), /not found/);
   await assert.rejects(backupDatabase(live, out, { keep: 0 }), /keep/);
 });
+
+test("resilient PostgreSQL lookup falls back only on ENOTFOUND/EAI_AGAIN for public FQDNs", async () => {
+  const { createResilientLookup } = await import("../lib/pg-stream.mjs");
+  const lookup = createResilientLookup({
+    osLookup: (host, _opts, cb) => {
+      if (host === "ok.db.internal") return cb(null, "10.0.0.5", 4);
+      const err = Object.assign(new Error("ENOTFOUND"), { code: "ENOTFOUND" });
+      return cb(err);
+    },
+    fallbackResolve: async (host) => [{ address: host === "db.example.neon.tech" ? "54.255.3.74" : "1.2.3.4", family: 4 }],
+  });
+
+  await new Promise((resolve, reject) => {
+    lookup("ok.db.internal", {}, (err, addr, fam) => {
+      if (err) return reject(err);
+      assert.equal(addr, "10.0.0.5");
+      assert.equal(fam, 4);
+      resolve();
+    });
+  });
+
+  await new Promise((resolve, reject) => {
+    lookup("localhost", {}, (err) => {
+      assert.equal(err?.code, "ENOTFOUND");
+      resolve();
+    });
+  });
+
+  await new Promise((resolve, reject) => {
+    lookup("db.example.neon.tech", { all: true }, (err, list) => {
+      if (err) return reject(err);
+      assert.deepEqual(list, [{ address: "54.255.3.74", family: 4 }]);
+      resolve();
+    });
+  });
+});

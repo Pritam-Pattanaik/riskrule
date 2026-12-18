@@ -75,11 +75,18 @@ function stopEvents() {
   }
 }
 function startEvents() {
+  if (data?.realtime?.sse === false) {
+    stopEvents();
+    return;
+  }
   if (eventStream || typeof EventSource === "undefined") return;
   try {
     const es = new EventSource("/api/events");
     es.addEventListener("update", () => {
       checkForUpdates();
+    });
+    es.addEventListener("mode", () => {
+      stopEvents();
     });
     es.onerror = () => {
       // Fall back gracefully to 30s ETag polling on serverless / disconnects
@@ -668,11 +675,17 @@ function signInScreen(isSetup) {
 
 async function start() {
   try {
-    try {
-      await refresh(takeBootState());
-      return;
-    } catch (error) {
-      if (error.status !== 401) throw error;
+    const bootState = takeBootState();
+    if (bootState) {
+      try {
+        await refresh(bootState);
+        return;
+      } catch (error) {
+        if (error.status !== 401) throw error;
+        try {
+          document.cookie = "crm_has_session=; Path=/; Max-Age=0; SameSite=Strict";
+        } catch {}
+      }
     }
     const info = await api("setup");
     set({ setup: Boolean(info.required) });

@@ -4,7 +4,12 @@ import { z } from 'zod';
 import { prisma } from '../db';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { createRateLimitMiddleware } from '../middleware/rateLimiters';
-import { emitCrmSupportTicket } from '../services/crmWebhook';
+import {
+  emitCrmSupportTicket,
+  fetchCrmCustomerTickets,
+  replyCrmSupportTicket,
+  submitCrmSupportCsat,
+} from '../services/crmWebhook';
 
 const router = Router();
 
@@ -87,6 +92,82 @@ router.post('/', authenticate, supportTicketLimiter, async (req: AuthRequest, re
     priority,
     createdAt: new Date().toISOString(),
   });
+});
+
+// GET /api/support/tickets — Fetch live ticket statuses and public thread replies from CRM
+router.get('/tickets', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
+  const result = await fetchCrmCustomerTickets(req.userId!);
+  if (result.skipped) {
+    res.json({ ok: true, bridgeConfigured: false, tickets: [] });
+    return;
+  }
+  if (!result.delivered) {
+    res.status(502).json({ error: 'Unable to reach RiskRule Support Desk right now.' });
+    return;
+  }
+  res.json({
+    ok: true,
+    bridgeConfigured: true,
+    tickets: Array.isArray(result.body?.tickets) ? result.body.tickets : [],
+  });
+});
+
+const replySchema = z.object({
+  body: z.string().trim().min(2, 'Reply must be at least 2 characters').max(4000),
+});
+
+// POST /api/support/tickets/:id/reply — Send a follow-up reply to an open ticket
+router.post('/tickets/:id/reply', authenticate, supportTicketLimiter, async (req: AuthRequest, res: Response): Promise<void> => {
+  const parsed = replySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0].message });
+    return;
+  }
+  const result = await replyCrmSupportTicket({
+    riskruleUserId: req.userId!,
+    ticketId: String(req.params.id),
+    body: parsed.data.body,
+  });
+  if (result.skipped) {
+    res.status(503).json({ error: 'Support desk bridge is not configured on the server.' });
+    return;
+  }
+  if (!result.delivered) {
+    const errMsg = typeof result.body?.error === 'string' ? result.body.error : 'Unable to send reply right now.';
+    res.status(result.status && result.status >= 400 && result.status < 500 ? result.status : 502).json({ error: errMsg });
+    return;
+  }
+  res.json(result.body || { ok: true });
+});
+
+const csatSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  comment: z.string().trim().max(1000).optional(),
+});
+
+// POST /api/support/tickets/:id/csat — Submit CSAT rating for a resolved/closed ticket
+router.post('/tickets/:id/csat', authenticate, async (req: AuthRequest, res: Response): Promise<void> => {
+  const parsed = csatSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0].message });
+    return;
+  }
+  const result = await submitCrmSupportCsat({
+    riskruleUserId: req.userId!,
+    ticketId: String(req.params.id),
+    rating: parsed.data.rating,
+    comment: parsed.data.comment,
+  });
+  if (result.skipped) {
+    res.status(503).json({ error: 'Support desk bridge is not configured on the server.' });
+    return;
+  }
+  if (!result.delivered) {
+    const errMsg = typeof result.body?.error === 'string' ? result.body.error : 'Unable to submit rating right now.';
+    res.status(result.status && result.status >= 400 && result.status < 500 ? result.status : 502).json({ error: errMsg });
+    return;
+  }
+  res.json(result.body || { ok: true });
 });
 
 export default router;

@@ -17,7 +17,7 @@ function resolveCrmBaseUrl(): string {
 }
 
 async function postSignedCrmWebhook(
-  path: '/webhooks/riskrule' | '/webhooks/support',
+  path: '/webhooks/riskrule' | '/webhooks/support' | '/webhooks/support/list' | '/webhooks/support/reply' | '/webhooks/support/csat',
   payload: Record<string, unknown>,
   eventId?: string,
 ): Promise<{ delivered: boolean; status?: number; body?: Record<string, unknown>; skipped?: boolean }> {
@@ -62,4 +62,21 @@ export function emitCrmEvent(payload: Record<string, unknown>, eventId?: string)
 
 export function emitCrmSupportTicket(payload: Record<string, unknown>, eventId?: string) {
   return postSignedCrmWebhook('/webhooks/support', payload, eventId);
+}
+
+export function fetchCrmCustomerTickets(riskruleUserId: string) {
+  return postSignedCrmWebhook('/webhooks/support/list', { riskruleUserId });
+}
+
+export function replyCrmSupportTicket(payload: { riskruleUserId: string; ticketId: string; body: string }) {
+  return postSignedCrmWebhook('/webhooks/support/reply', payload);
+}
+
+export function submitCrmSupportCsat(payload: {
+  riskruleUserId: string;
+  ticketId: string;
+  rating: number;
+  comment?: string;
+}) {
+  return postSignedCrmWebhook('/webhooks/support/csat', payload);
 }

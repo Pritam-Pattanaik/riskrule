@@ -500,3 +500,181 @@ test("Phase 02 employee workflows: requests, attachments RBAC, CSAT, FRT, attend
   assert.ok(after.todayAttendance.clockOut);
   assert.ok(after.performance.avgCsat >= 4.5);
 });
+
+test("multi-instance SSE, crm_has_session cookie, and two-way customer support endpoints", async (t) => {
+  const secret = "two-way-support-secret-123";
+  const srv = await makeServer({
+    location: ":memory:",
+    env: {
+      CRM_MULTI_INSTANCE: "1",
+      RISKRULE_WEBHOOK_SECRET: secret,
+    },
+  });
+  await new Promise((resolve) => srv.server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    srv.server.closeAllConnections?.();
+    await new Promise((resolve) => srv.server.close(resolve));
+    await srv.close();
+  });
+  const base = `http://127.0.0.1:${srv.server.address().port}`;
+
+  const setupRes = await fetch(base + "/api/setup", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: "Owner",
+      email: "owner@riskrule.test",
+      password: "fixture-password-123",
+    }),
+  });
+  assert.equal(setupRes.status, 200);
+  const setupCookies = setupRes.headers.getSetCookie();
+  assert.ok(setupCookies.some((c) => c.startsWith("crm_has_session=1;")));
+  const ownerCookie = setupCookies.map((c) => c.split(";")[0]).join("; ");
+
+  // Multi-instance /api/events with Accept: text/event-stream must return text/event-stream
+  const sseRes = await fetch(base + "/api/events", {
+    headers: { cookie: ownerCookie, accept: "text/event-stream" },
+  });
+  assert.equal(sseRes.status, 200);
+  assert.match(sseRes.headers.get("content-type") || "", /text\/event-stream/);
+  const sseBody = await sseRes.text();
+  assert.match(sseBody, /event: mode/);
+
+  const signedPost = async (path, payload, extraHeaders = {}) => {
+    const raw = Buffer.from(JSON.stringify(payload), "utf8");
+    const sig = "sha256=" + createHmac("sha256", secret).update(raw).digest("hex");
+    return fetch(base + path, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-riskrule-signature": sig,
+        ...extraHeaders,
+      },
+      body: raw,
+    });
+  };
+
+  // Create ticket from website
+  const createRes = await signedPost(
+    "/webhooks/support",
+    {
+      riskruleUserId: "rr-u-99",
+      customerName: "Trader Nine",
+      customerEmail: "trader9@riskrule.in",
+      subject: "Broker token expired",
+      category: "Broker Synchronization",
+      priority: "High",
+      description: "Cannot sync Zerodha orders",
+    },
+    { "x-riskrule-event-id": "evt-twoway-1" },
+  );
+  assert.equal(createRes.status, 201);
+  const created = await createRes.json();
+
+  // Assign ticket to Owner, then add an internal note and a public reply in CRM
+  const beforeAssign = await (
+    await fetch(base + "/api/state", { headers: { cookie: ownerCookie } })
+  ).json();
+  const assignRes = await fetch(base + "/api/action", {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: ownerCookie, origin: base },
+    body: JSON.stringify({
+      action: "updateTicket",
+      id: created.id,
+      version: beforeAssign.tickets.find((x) => x.id === created.id).version,
+      assigneeId: beforeAssign.me.id,
+    }),
+  });
+  assert.equal(assignRes.status, 200);
+
+  const noteRes = await fetch(base + "/api/action", {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: ownerCookie, origin: base },
+    body: JSON.stringify({
+      action: "ticketMessage",
+      ticketId: created.id,
+      kind: "internal_note",
+      body: "Secret internal staff note",
+    }),
+  });
+  assert.equal(noteRes.status, 200);
+  const pubRes = await fetch(base + "/api/action", {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: ownerCookie, origin: base },
+    body: JSON.stringify({
+      action: "ticketMessage",
+      ticketId: created.id,
+      kind: "reply",
+      nextStatus: "Waiting on Customer",
+      body: "Please re-authenticate Zerodha Kite.",
+    }),
+  });
+  assert.equal(pubRes.status, 200);
+
+  // List tickets for trader: must include public reply and EXCLUDE internal_note
+  const listRes = await signedPost("/webhooks/support/list", { riskruleUserId: "rr-u-99" });
+  assert.equal(listRes.status, 200);
+  const listJson = await listRes.json();
+  assert.equal(listJson.tickets.length, 1);
+  assert.equal(listJson.tickets[0].status, "Waiting on Customer");
+  assert.equal(listJson.tickets[0].messages.length, 2);
+  assert.equal(listJson.tickets[0].messages[1].body, "Please re-authenticate Zerodha Kite.");
+
+  // Trader replies back -> moves status to In Progress and inserts assignee notification
+  const replyRes = await signedPost("/webhooks/support/reply", {
+    riskruleUserId: "rr-u-99",
+    ticketId: created.id,
+    body: "Re-authenticated, still seeing 403.",
+  });
+  assert.equal(replyRes.status, 200);
+  const replyJson = await replyRes.json();
+  assert.equal(replyJson.status, "In Progress");
+  const notifList = await (
+    await fetch(base + "/api/notifications?unread=1", { headers: { cookie: ownerCookie } })
+  ).json();
+  assert.ok(notifList.items.some((n) => n.entityId === created.id && n.category === "ticket"));
+
+  // Resolve in CRM then submit CSAT from website
+  const ownerSnap = await (
+    await fetch(base + "/api/state", { headers: { cookie: ownerCookie } })
+  ).json();
+  const currentTicket = ownerSnap.tickets.find((x) => x.id === created.id);
+  const resolveRes = await fetch(base + "/api/action", {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: ownerCookie, origin: base },
+    body: JSON.stringify({
+      action: "updateTicket",
+      id: created.id,
+      version: currentTicket.version,
+      status: "Resolved",
+      resolutionSummary: "Fixed token scope",
+    }),
+  });
+  assert.equal(resolveRes.status, 200);
+  const csatRes = await signedPost("/webhooks/support/csat", {
+    riskruleUserId: "rr-u-99",
+    ticketId: created.id,
+    rating: 5,
+    comment: "Very helpful!",
+  });
+  assert.equal(csatRes.status, 200);
+  const afterCsatSnap = await (
+    await fetch(base + "/api/state", { headers: { cookie: ownerCookie } })
+  ).json();
+  assert.ok(
+    afterCsatSnap.ticketMessages.some(
+      (m) => m.ticketId === created.id && m.kind === "system" && /Customer satisfaction recorded: 5\/5/.test(m.body),
+    ),
+  );
+
+  // Logout clears crm_has_session
+  const logoutRes = await fetch(base + "/api/logout", {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: ownerCookie, origin: base },
+    body: "{}",
+  });
+  assert.equal(logoutRes.status, 200);
+  const logoutCookies = logoutRes.headers.getSetCookie();
+  assert.ok(logoutCookies.some((c) => c.startsWith("crm_has_session=;")));
+});

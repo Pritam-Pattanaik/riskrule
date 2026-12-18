@@ -801,3 +801,194 @@ export async function changeTickets(q, me, users, x, log, env = process.env) {
       fail("Unknown ticket action.");
   }
 }
+
+export async function listCustomerTickets(q, riskruleUserId) {
+  const uid = required(riskruleUserId, "RiskRule user ID");
+  const tickets = await q(
+    `SELECT t.id, t.ticket_number, t.subject, t.category, t.priority, t.status, t.channel,
+            t.broker, t.description, t.resolution_summary, t.sla_due_at, t.first_response_at,
+            t.resolved_at, t.csat_score, t.csat_comment, t.created_at, t.updated_at,
+            s.name AS assignee_name
+     FROM support_tickets t
+     LEFT JOIN customers c ON c.id = t.customer_id
+     LEFT JOIN leads l ON l.id = t.lead_id
+     LEFT JOIN staff s ON s.id = t.assignee_id
+     WHERE (c.riskrule_user_id = ? OR l.riskrule_user_id = ?)
+     ORDER BY t.updated_at DESC
+     LIMIT 50`,
+    uid,
+    uid,
+  );
+  if (!tickets.length) return [];
+  const ids = tickets.map((t) => t.id);
+  const ph = ids.map(() => "?").join(",");
+  const messages = await q(
+    `SELECT id, ticket_id, author_name, author_role, kind, channel, body, created_at
+     FROM ticket_messages
+     WHERE ticket_id IN (${ph}) AND kind IN ('reply', 'customer')
+     ORDER BY created_at ASC`,
+    ...ids,
+  );
+  const byTicket = new Map();
+  for (const m of messages) {
+    if (!byTicket.has(m.ticketId)) byTicket.set(m.ticketId, []);
+    byTicket.get(m.ticketId).push({
+      id: m.id,
+      authorName: m.kind === "customer" ? "You" : m.authorName || "RiskRule Support",
+      sender: m.kind === "customer" ? "customer" : "agent",
+      channel: m.channel,
+      body: m.body,
+      createdAt: m.createdAt,
+    });
+  }
+  return tickets.map((t) => ({
+    id: t.id,
+    code: ticketCode(t.ticketNumber),
+    subject: t.subject,
+    category: t.category,
+    priority: t.priority,
+    status: t.status,
+    channel: t.channel,
+    broker: t.broker,
+    description: t.description,
+    resolutionNote: t.resolutionSummary || "",
+    assigneeName: t.assigneeName || "RiskRule Support",
+    slaDueAt: t.slaDueAt,
+    firstResponseAt: t.firstResponseAt,
+    resolvedAt: t.resolvedAt,
+    csatScore: t.csatScore != null ? Number(t.csatScore) : null,
+    csatComment: t.csatComment || "",
+    createdAt: t.createdAt,
+    updatedAt: t.updatedAt,
+    messages: byTicket.get(t.id) || [],
+  }));
+}
+
+export async function addCustomerTicketReply(q, { riskruleUserId, ticketId, body }) {
+  const uid = required(riskruleUserId, "RiskRule user ID");
+  const tid = required(ticketId, "Ticket ID");
+  const messageBody = required(str(body, 4000), "Reply message");
+  const [t] = await q(
+    `SELECT t.*, s.role AS assignee_role
+     FROM support_tickets t
+     LEFT JOIN customers c ON c.id = t.customer_id
+     LEFT JOIN leads l ON l.id = t.lead_id
+     LEFT JOIN staff s ON s.id = t.assignee_id
+     WHERE t.id=? AND (c.riskrule_user_id=? OR l.riskrule_user_id=?)`,
+    tid,
+    uid,
+    uid,
+  );
+  if (!t) fail("Support ticket not found.", 404);
+  if (t.status === "Closed") fail("This ticket is closed. Please open a new support ticket.", 409);
+
+  const ts = now();
+  const msgId = randomUUID();
+  await q(
+    "INSERT INTO ticket_messages(id,ticket_id,author_id,author_name,author_role,kind,channel,body,created_at,delivery_status,delivery_ref) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+    msgId,
+    t.id,
+    null,
+    t.customerName || "Trader",
+    "Customer",
+    "customer",
+    "In-App Support",
+    messageBody,
+    ts,
+    "delivered",
+    "",
+  );
+
+  const nextStatus = ["Waiting on Customer", "Resolved"].includes(t.status)
+    ? "In Progress"
+    : t.status;
+  const resolvedAt =
+    t.status === "Resolved" && nextStatus === "In Progress" ? null : t.resolvedAt;
+  await q(
+    "UPDATE support_tickets SET status=?, resolved_at=?, updated_at=?, last_edited_by=NULL, version=version+1 WHERE id=?",
+    nextStatus,
+    resolvedAt,
+    ts,
+    t.id,
+  );
+
+  if (
+    t.assigneeId &&
+    ["Owner", "Manager", "HR", "Employee"].includes(t.assigneeRole)
+  ) {
+    await q.setActor?.({ id: t.assigneeId, role: t.assigneeRole });
+    await q(
+      "INSERT INTO notifications(id,user_id,category,title,message,entity_type,entity_id,priority,read_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+      randomUUID(),
+      t.assigneeId,
+      "ticket",
+      `Customer reply on ${ticketCode(t.ticketNumber)}`,
+      `${t.customerName || "Trader"}: ${messageBody.slice(0, 140)}`,
+      "support_ticket",
+      t.id,
+      t.priority === "Urgent" || t.priority === "High" ? "high" : "normal",
+      "",
+      ts,
+    );
+  }
+
+  return {
+    ok: true,
+    ticketId: t.id,
+    status: nextStatus,
+    message: {
+      id: msgId,
+      authorName: "You",
+      sender: "customer",
+      channel: "In-App Support",
+      body: messageBody,
+      createdAt: ts,
+    },
+  };
+}
+
+export async function submitCustomerTicketCsat(q, { riskruleUserId, ticketId, rating, comment }) {
+  const uid = required(riskruleUserId, "RiskRule user ID");
+  const tid = required(ticketId, "Ticket ID");
+  const score = Math.round(Number(rating));
+  if (!Number.isInteger(score) || score < 1 || score > 5) {
+    fail("Rating must be between 1 and 5.");
+  }
+  const [t] = await q(
+    `SELECT t.* FROM support_tickets t
+     LEFT JOIN customers c ON c.id = t.customer_id
+     LEFT JOIN leads l ON l.id = t.lead_id
+     WHERE t.id=? AND (c.riskrule_user_id=? OR l.riskrule_user_id=?)`,
+    tid,
+    uid,
+    uid,
+  );
+  if (!t) fail("Support ticket not found.", 404);
+  if (!["Resolved", "Closed"].includes(t.status)) {
+    fail("Ratings can only be submitted for resolved or closed tickets.", 409);
+  }
+  const ts = now();
+  const note = str(comment || "", 1000);
+  await q(
+    "UPDATE support_tickets SET csat_score=?, csat_comment=?, updated_at=?, last_edited_by=NULL, version=version+1 WHERE id=?",
+    score,
+    note,
+    ts,
+    t.id,
+  );
+  await q(
+    "INSERT INTO ticket_messages(id,ticket_id,author_id,author_name,author_role,kind,channel,body,created_at,delivery_status,delivery_ref) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+    randomUUID(),
+    t.id,
+    null,
+    t.customerName || "Trader",
+    "Customer",
+    "system",
+    "In-App Support",
+    `Customer satisfaction recorded: ${score}/5${note ? " — " + note : ""}`,
+    ts,
+    "received",
+    "",
+  );
+  return { ok: true, ticketId: t.id, csatScore: score, csatComment: note };
+}

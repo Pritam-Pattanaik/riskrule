@@ -26,8 +26,13 @@ export function applyTheme(theme) {
 
 applyTheme(currentTheme());
 
-let pending = fetch("/api/state", { cache: "no-store", credentials: "same-origin" });
-pending.catch(() => {}); // the app reports failures when it reads the result
+const hasSessionHint =
+  typeof document !== "undefined" &&
+  /(?:^|;\s*)crm_has_session=1(?:;|$)/.test(document.cookie || "");
+let pending = hasSessionHint
+  ? fetch("/api/state", { cache: "no-store", credentials: "same-origin" })
+  : null;
+if (pending) pending.catch(() => {}); // the app reports failures when it reads the result
 
 const slowTimer = setTimeout(
   () => document.documentElement.classList.add("slow-boot"),

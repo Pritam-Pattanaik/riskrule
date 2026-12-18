@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { fail, now, today, str } from "./validation.mjs";
 import { ensureCustomer } from "./customers.mjs";
 import { createSupportTicketRecord } from "./tickets.mjs";
+import { createResilientPgStream } from "./lib/pg-stream.mjs";
 
 function safeEmail(raw) {
   const v = String(raw || "").trim().toLowerCase().slice(0, 250);
@@ -31,6 +32,7 @@ export async function openReadOnlyCorePool(env = process.env) {
     idleTimeoutMillis: 10000,
     connectionTimeoutMillis: 10000,
     statement_timeout: 15000,
+    stream: createResilientPgStream,
     ...(sslDisabled ? {} : { ssl: { rejectUnauthorized: env.CRM_PG_REJECT_UNAUTHORIZED !== "0" } }),
   });
   pool.on("error", () => {});

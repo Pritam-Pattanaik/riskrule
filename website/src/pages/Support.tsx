@@ -1,11 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Cable, CreditCard, HelpCircle, LifeBuoy, ShieldCheck } from 'lucide-react';
+import { api } from '../lib/api';
 import { useAuthStore } from '../stores/authStore';
 import {
   RecentSupportReceipts,
   SupportTicketForm,
 } from '../components/support/SupportTicketForm';
+import {
+  LiveSupportTickets,
+  type LiveSupportTicket,
+} from '../components/support/LiveSupportTickets';
 import {
   clearSupportReceipts,
   loadSupportReceipts,
@@ -16,13 +21,36 @@ export default function Support() {
   const user = useAuthStore((s) => s.user);
   const profile = useAuthStore((s) => s.profile);
   const [receipts, setReceipts] = useState<SupportReceipt[]>([]);
+  const [liveTickets, setLiveTickets] = useState<LiveSupportTicket[]>([]);
+  const [liveLoading, setLiveLoading] = useState(false);
+  const [bridgeAvailable, setBridgeAvailable] = useState(true);
+
+  const loadLiveTickets = useCallback(async () => {
+    if (!user?.id) return;
+    setLiveLoading(true);
+    try {
+      const res = await api.get<{
+        ok: boolean;
+        bridgeConfigured: boolean;
+        tickets: LiveSupportTicket[];
+      }>('/support/tickets');
+      setBridgeAvailable(res.bridgeConfigured !== false);
+      setLiveTickets(Array.isArray(res.tickets) ? res.tickets : []);
+    } catch {
+      setBridgeAvailable(false);
+    } finally {
+      setLiveLoading(false);
+    }
+  }, [user?.id]);
 
   useEffect(() => {
     setReceipts(loadSupportReceipts(user?.id));
-  }, [user?.id]);
+    void loadLiveTickets();
+  }, [user?.id, loadLiveTickets]);
 
   const handleSuccess = (receipt: SupportReceipt) => {
     setReceipts((prev) => [receipt, ...prev].slice(0, 20));
+    void loadLiveTickets();
   };
 
   const handleClear = () => {
@@ -71,7 +99,16 @@ export default function Support() {
         </section>
 
         <aside className="space-y-5">
-          <RecentSupportReceipts receipts={receipts} onClear={handleClear} />
+          {bridgeAvailable ? (
+            <LiveSupportTickets
+              tickets={liveTickets}
+              loading={liveLoading}
+              onRefresh={() => void loadLiveTickets()}
+              onTicketUpdated={() => void loadLiveTickets()}
+            />
+          ) : (
+            <RecentSupportReceipts receipts={receipts} onClear={handleClear} />
+          )}
 
           <div className="card p-5 space-y-3">
             <div className="flex items-center gap-2 border-b border-border pb-3">

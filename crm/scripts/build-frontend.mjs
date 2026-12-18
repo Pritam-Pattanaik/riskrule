@@ -132,4 +132,9 @@ const builtSw = swSrc
   .replace(/const PRECACHE_URLS = \[[\s\S]*?\];/, `const PRECACHE_URLS = ${JSON.stringify(precacheUrls, null, 2)};`);
 await writeFile(join(distPublic, "sw.js"), builtSw, "utf8");
 
+const builtAppJs = await readFile(join(distPublic, "app.js"), "utf8");
+if (/import\(["']\.\/[^"']+\.mjs["']\)|import\([a-zA-Z_$][\w$]*\)/.test(builtAppJs)) {
+  throw new Error("Frontend build failed: dist/public/app.js still contains unbundled dynamic .mjs imports.");
+}
+
 console.log(`Built hardened frontend to ${distPublic} (${Object.keys(jsBuild.metafile.outputs).length} JS outputs, 0 sourcemaps).`);

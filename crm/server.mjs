@@ -7,6 +7,9 @@ import { act, state, bootstrap, verifyPassword, fail, now } from "./crm.mjs";
 import {
   createSupportTicketRecord,
   verifySupportWebhook,
+  listCustomerTickets,
+  addCustomerTicketReply,
+  submitCustomerTicketCsat,
   ticketVisible,
   ticketCode,
   canEditTicket,
@@ -160,13 +163,19 @@ export async function makeServer({ location, env = {}, logger = silentLogger }) 
   const sessionPattern = new RegExp(
     "(?:^|;\\s*)" + sessionCookie + "=([a-f0-9]{64})(?:;|$)",
   );
-  const cookie = (token, age) =>
+  const sessionCookies = (token, age) => [
     sessionCookie +
-    "=" +
-    token +
-    "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" +
-    age +
-    (secure ? "; Secure" : "");
+      "=" +
+      token +
+      "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" +
+      age +
+      (secure ? "; Secure" : ""),
+    "crm_has_session=" +
+      (token && age > 0 ? "1" : "") +
+      "; Path=/; SameSite=Strict; Max-Age=" +
+      age +
+      (secure ? "; Secure" : ""),
+  ];
   const stateTagFor = (userId) =>
     multiInstance
       ? true
@@ -247,6 +256,50 @@ export async function makeServer({ location, env = {}, logger = silentLogger }) 
         await db.tx((q) => receiveMessages(q, payload, messaging));
         bump();
         return send(200, { ok: true });
+      }
+      if (path === "/webhooks/support/list") {
+        enforceRateLimit(webhookIp, "wh:" + reqIp, res, "Webhook rate limit exceeded.");
+        if (req.method !== "POST") fail("Method unavailable.", 405);
+        const bytes = await rawBody(req);
+        verifySupportWebhook(
+          bytes,
+          req.headers["x-riskrule-signature"],
+          env.RISKRULE_WEBHOOK_SECRET || "",
+        );
+        const payload = parseBody(bytes);
+        const tickets = await db.tx(
+          (q) => listCustomerTickets(q, payload.riskruleUserId),
+          { readOnly: true },
+        );
+        return send(200, { ok: true, tickets });
+      }
+      if (path === "/webhooks/support/reply") {
+        enforceRateLimit(webhookIp, "wh:" + reqIp, res, "Webhook rate limit exceeded.");
+        if (req.method !== "POST") fail("Method unavailable.", 405);
+        const bytes = await rawBody(req);
+        verifySupportWebhook(
+          bytes,
+          req.headers["x-riskrule-signature"],
+          env.RISKRULE_WEBHOOK_SECRET || "",
+        );
+        const payload = parseBody(bytes);
+        const result = await db.tx((q) => addCustomerTicketReply(q, payload));
+        bump();
+        return send(200, result);
+      }
+      if (path === "/webhooks/support/csat") {
+        enforceRateLimit(webhookIp, "wh:" + reqIp, res, "Webhook rate limit exceeded.");
+        if (req.method !== "POST") fail("Method unavailable.", 405);
+        const bytes = await rawBody(req);
+        verifySupportWebhook(
+          bytes,
+          req.headers["x-riskrule-signature"],
+          env.RISKRULE_WEBHOOK_SECRET || "",
+        );
+        const payload = parseBody(bytes);
+        const result = await db.tx((q) => submitCustomerTicketCsat(q, payload));
+        bump();
+        return send(200, result);
       }
       if (path === "/webhooks/support") {
         enforceRateLimit(webhookIp, "wh:" + reqIp, res, "Webhook rate limit exceeded.");
@@ -442,7 +495,18 @@ export async function makeServer({ location, env = {}, logger = silentLogger }) 
       if (req.method === "GET" && path === "/api/events") {
         if (!token) fail("Please sign in.", 401);
         const user = await db.tx(identify, { readOnly: true });
-        if (multiInstance) return send(200, { mode: "polling" });
+        if (multiInstance) {
+          if (String(req.headers.accept || "").includes("text/event-stream")) {
+            res.writeHead(200, {
+              "Content-Type": "text/event-stream; charset=utf-8",
+              "Cache-Control": "no-cache, no-transform",
+              Connection: "close",
+            });
+            res.end('event: mode\ndata: {"mode":"polling"}\n\n');
+            return;
+          }
+          return send(200, { mode: "polling" });
+        }
         events.subscribe(res, user.id);
         return;
       }
@@ -748,7 +812,12 @@ export async function makeServer({ location, env = {}, logger = silentLogger }) 
             kind: "page",
             page: "Plans & Tiers",
           });
-        const payload = { ...result, portalEnabled: Boolean(portal), capabilities: commsCapabilities(env) };
+        const payload = {
+          ...result,
+          portalEnabled: Boolean(portal),
+          capabilities: commsCapabilities(env),
+          realtime: { sse: !multiInstance, pollIntervalMs: 30000 },
+        };
         if (snapshot.tag !== true) {
           const bundle = compressBundle(Buffer.from(JSON.stringify(payload)));
           cache.setSnapshot(snapshot.tag, bundle);
@@ -1165,7 +1234,7 @@ export async function makeServer({ location, env = {}, logger = silentLogger }) 
         });
         byAddress.reset("ip:" + addr);
         byAccount.reset("account:" + account);
-        res.setHeader("Set-Cookie", cookie(key, SESSION_SECONDS));
+        res.setHeader("Set-Cookie", sessionCookies(key, SESSION_SECONDS));
         return send(200, { ok: true });
       }
       if (path === "/api/login") {
@@ -1285,6 +1354,7 @@ export async function makeServer({ location, env = {}, logger = silentLogger }) 
                 ...builtState,
                 portalEnabled: Boolean(portal),
                 capabilities: commsCapabilities(env),
+                realtime: { sse: !multiInstance, pollIntervalMs: 30000 },
               };
             }
             return { key: sessionKey, statePayload: builtState };
@@ -1296,7 +1366,7 @@ export async function makeServer({ location, env = {}, logger = silentLogger }) 
         cache.setSession(newTokenDigest, { id: user.id, role: user.role });
         byAddress.reset("ip:" + addr);
         byAccount.reset("account:" + account);
-        res.setHeader("Set-Cookie", cookie(key, SESSION_SECONDS));
+        res.setHeader("Set-Cookie", sessionCookies(key, SESSION_SECONDS));
 
         if (wantState) {
           if (cachedSnap) {
@@ -1320,7 +1390,7 @@ export async function makeServer({ location, env = {}, logger = silentLogger }) 
       if (path === "/api/logout") {
         if (tokenDigest) await db.deleteSession(tokenDigest);
         cache.invalidateSession(tokenDigest);
-        res.setHeader("Set-Cookie", cookie("", 0));
+        res.setHeader("Set-Cookie", sessionCookies("", 0));
         return send(200, { ok: true });
       }
       if (path === "/api/attachments") {

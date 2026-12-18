@@ -1,6 +1,7 @@
 import { DatabaseSync, backup } from "node:sqlite";
 import { readFileSync, readdirSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { createResilientPgStream } from "./lib/pg-stream.mjs";
 
 const migrationsDir = new URL("./migrations/", import.meta.url);
 /* Migrations are applied once, in filename order, and recorded in schema_migrations.
@@ -99,6 +100,7 @@ export async function openStore(location, env = process.env) {
       connectionTimeoutMillis: 10000,
       statement_timeout: 15000,
       keepAlive: true,
+      stream: createResilientPgStream,
       ...(isSupabaseHost && !sslDisabled
         ? { ssl: { rejectUnauthorized: env.CRM_PG_REJECT_UNAUTHORIZED !== "0" } }
         : {}),

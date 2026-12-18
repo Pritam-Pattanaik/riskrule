@@ -3,67 +3,75 @@
 import { operations } from "../views/registry.mjs";
 
 const loaders = new Map();
-function lazy(spec, exportName) {
+function lazy(loader, exportName) {
   return async (...args) => {
-    let p = loaders.get(spec);
+    let p = loaders.get(loader);
     if (!p) {
-      p = import(spec);
-      loaders.set(spec, p);
+      p = loader();
+      loaders.set(loader, p);
     }
     const mod = await p;
     return mod[exportName](...args);
   };
 }
 
-const editContact = lazy("./clients.mjs", "editContactDialog");
-const newTicket = lazy("./support.mjs", "newTicketDialog");
-const kbArticle = lazy("./owner.mjs", "kbArticleDialog");
+const loadClients = () => import("./clients.mjs");
+const loadSupport = () => import("./support.mjs");
+const loadDeals = () => import("./deals.mjs");
+const loadTeam = () => import("./team.mjs");
+const loadImport = () => import("./import.mjs");
+const loadHr = () => import("./hr.mjs");
+const loadOwner = () => import("./owner.mjs");
+
+const editContact = lazy(loadClients, "editContactDialog");
+const newTicket = lazy(loadSupport, "newTicketDialog");
+const kbArticle = lazy(loadOwner, "kbArticleDialog");
 
 export const dialogActions = {
   ...operations.actions,
-  create: lazy("./clients.mjs", "createDialog"),
-  activity: lazy("./clients.mjs", "activityDialog"),
-  assign: lazy("./clients.mjs", "assignmentDialog"),
-  history: lazy("./clients.mjs", "historyDialog"),
+  create: lazy(loadClients, "createDialog"),
+  activity: lazy(loadClients, "activityDialog"),
+  assign: lazy(loadClients, "assignmentDialog"),
+  history: lazy(loadClients, "historyDialog"),
   editContact,
   edit: editContact,
-  reserve: lazy("./deals.mjs", "reserveDialog"),
-  reservation: lazy("./deals.mjs", "reservationDialog"),
-  plot: lazy("./deals.mjs", "plotDialog"),
-  publish: lazy("./deals.mjs", "publishDialog"),
-  staff: lazy("./team.mjs", "staffDialog"),
-  account: lazy("./team.mjs", "accountDialog"),
-  setupTotpDialog: lazy("./team.mjs", "setupTotpDialog"),
-  disableTotpDialog: lazy("./team.mjs", "disableTotpDialog"),
-  import: lazy("./import.mjs", "importDialog"),
+  reserve: lazy(loadDeals, "reserveDialog"),
+  reservation: lazy(loadDeals, "reservationDialog"),
+  plot: lazy(loadDeals, "plotDialog"),
+  publish: lazy(loadDeals, "publishDialog"),
+  staff: lazy(loadTeam, "staffDialog"),
+  account: lazy(loadTeam, "accountDialog"),
+  setupTotpDialog: lazy(loadTeam, "setupTotpDialog"),
+  disableTotpDialog: lazy(loadTeam, "disableTotpDialog"),
+  import: lazy(loadImport, "importDialog"),
   newTicket: () => newTicket(""),
   newTicketForCustomer: (leadId) => newTicket(leadId),
   newTicketForLead: (leadId) => newTicket(leadId),
-  assignTicket: lazy("./support.mjs", "assignTicketDialog"),
-  editTicket: lazy("./support.mjs", "editTicketDialog"),
-  resolveTicket: lazy("./support.mjs", "resolveTicketDialog"),
-  escalateTicket: lazy("./support.mjs", "escalateTicketDialog"),
-  taskForTicket: lazy("./support.mjs", "taskForTicketDialog"),
-  newDirectMessage: lazy("./support.mjs", "newDirectMessageDialog"),
-  newGroupChannel: lazy("./support.mjs", "newGroupChannelDialog"),
-  newAnnouncement: lazy("./support.mjs", "newAnnouncementDialog"),
-  newRequest: lazy("./support.mjs", "newRequestDialog"),
-  csatTicket: lazy("./support.mjs", "csatDialog"),
-  editEmployeeProfile: lazy("./hr.mjs", "editEmployeeProfileDialog"),
-  reviewRequest: lazy("./hr.mjs", "reviewRequestDialog"),
-  adjustLeave: lazy("./hr.mjs", "adjustLeaveDialog"),
-  markAttendance: lazy("./hr.mjs", "markAttendanceDialog"),
-  seedChecklistDialog: lazy("./hr.mjs", "seedChecklistDialog"),
-  newOnboardingItem: lazy("./hr.mjs", "newOnboardingItemDialog"),
-  newHrDocument: lazy("./hr.mjs", "newHrDocumentDialog"),
-  newRecognition: lazy("./hr.mjs", "newRecognitionDialog"),
-  offboardEmployee: lazy("./hr.mjs", "offboardEmployeeDialog"),
+  assignTicket: lazy(loadSupport, "assignTicketDialog"),
+  editTicket: lazy(loadSupport, "editTicketDialog"),
+  resolveTicket: lazy(loadSupport, "resolveTicketDialog"),
+  escalateTicket: lazy(loadSupport, "escalateTicketDialog"),
+  taskForTicket: lazy(loadSupport, "taskForTicketDialog"),
+  newDirectMessage: lazy(loadSupport, "newDirectMessageDialog"),
+  newGroupChannel: lazy(loadSupport, "newGroupChannelDialog"),
+  newAnnouncement: lazy(loadSupport, "newAnnouncementDialog"),
+  newRequest: lazy(loadSupport, "newRequestDialog"),
+  csatTicket: lazy(loadSupport, "csatDialog"),
+  editEmployeeProfile: lazy(loadHr, "editEmployeeProfileDialog"),
+  reviewRequest: lazy(loadHr, "reviewRequestDialog"),
+  adjustLeave: lazy(loadHr, "adjustLeaveDialog"),
+  markAttendance: lazy(loadHr, "markAttendanceDialog"),
+  seedChecklistDialog: lazy(loadHr, "seedChecklistDialog"),
+  newOnboardingItem: lazy(loadHr, "newOnboardingItemDialog"),
+  newHrDocument: lazy(loadHr, "newHrDocumentDialog"),
+  newRecognition: lazy(loadHr, "newRecognitionDialog"),
+  offboardEmployee: lazy(loadHr, "offboardEmployeeDialog"),
   newKbArticle: () => kbArticle(""),
   editKbArticle: kbArticle,
-  saveAffiliateDialog: lazy("./owner.mjs", "saveAffiliateDialog"),
-  recordPayoutDialog: lazy("./owner.mjs", "recordPayoutDialog"),
-  mergeLead: lazy("./owner.mjs", "mergeLeadDialog"),
-  erasePii: lazy("./owner.mjs", "erasePiiDialog"),
-  companyOrgQuotaDialog: lazy("./owner.mjs", "companyOrgQuotaDialog"),
-  companyDirectPayoutDialog: lazy("./owner.mjs", "companyDirectPayoutDialog"),
+  saveAffiliateDialog: lazy(loadOwner, "saveAffiliateDialog"),
+  recordPayoutDialog: lazy(loadOwner, "recordPayoutDialog"),
+  mergeLead: lazy(loadOwner, "mergeLeadDialog"),
+  erasePii: lazy(loadOwner, "erasePiiDialog"),
+  companyOrgQuotaDialog: lazy(loadOwner, "companyOrgQuotaDialog"),
+  companyDirectPayoutDialog: lazy(loadOwner, "companyDirectPayoutDialog"),
 };
