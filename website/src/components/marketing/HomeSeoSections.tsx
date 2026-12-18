@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
@@ -70,6 +70,7 @@ const calculatorIcons: readonly React.ElementType[] = [
 const analyticsMiniBars = [28, 44, 34, 62, 48, 76, 58, 86, 68, 92];
 const aiWaveBars = [12, 24, 16, 32, 20, 36, 24, 14, 30, 22, 28, 16, 26, 18];
 const expectancyBars = [-0.7, 1.1, 1.7, 0.5, 1.3, -0.4, 1.0];
+const hoverSurface = 'transition-[box-shadow,border-color] duration-200 hover:shadow-card-hover hover:border-primary/20';
 
 function WorkspaceVisual({ index }: { index: number }) {
   const reducedMotion = useReducedMotion();
@@ -118,13 +119,7 @@ function WorkspaceVisual({ index }: { index: number }) {
               <div key={idx} className="flex items-center gap-3 rounded-lg border border-primary/10 bg-surface p-2.5">
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--brand-green)]" />
                 <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-2">
-                  <motion.div
-                    className="h-full rounded-full bg-primary/30"
-                    initial={reducedMotion ? { width: `${w * 100}%` } : { width: '35%' }}
-                    whileInView={{ width: `${w * 100}%` }}
-                    viewport={{ once: true }}
-                    transition={{ duration: 0.7, delay: idx * 0.12, ease: easeEditorial }}
-                  />
+                  <div className="h-full rounded-full bg-primary/30" style={{ width: `${w * 100}%` }} />
                 </div>
               </div>
             ))}
@@ -159,13 +154,7 @@ function WorkspaceVisual({ index }: { index: number }) {
       return (
         <div aria-hidden="true" className="rounded-xl border border-primary/10 bg-surface-1/60 p-5">
           <div className="relative h-3 overflow-hidden rounded-full bg-surface-2">
-            <motion.div
-              className="h-full rounded-full bg-[var(--brand-red)]"
-              initial={reducedMotion ? { width: '78%' } : { width: '25%' }}
-              whileInView={{ width: '78%' }}
-              viewport={{ once: true }}
-              transition={{ duration: 0.9, ease: easeEditorial }}
-            />
+            <div className="h-full rounded-full bg-[var(--brand-red)]" style={{ width: '78%' }} />
             <span className="absolute inset-y-0 right-[18%] w-0.5 bg-primary" />
           </div>
           <div className="mt-5 grid grid-cols-3 gap-2">
@@ -190,16 +179,12 @@ function WorkspaceVisual({ index }: { index: number }) {
             <div className="absolute inset-x-0 top-1/2 h-px bg-primary/15" />
             {expectancyBars.map((val, idx) => (
               <div key={idx} className="relative flex h-full flex-1 items-center justify-center">
-                <motion.span
+                <span
                   className={cn(
                     'absolute w-full rounded-[3px]',
-                    val >= 0 ? 'origin-bottom bg-[var(--brand-green)]' : 'origin-top bg-[var(--brand-red)]',
+                    val >= 0 ? 'bg-[var(--brand-green)]' : 'bg-[var(--brand-red)]',
                   )}
                   style={val >= 0 ? { bottom: '50%', height: `${val * 24}%` } : { top: '50%', height: `${-val * 24}%` }}
-                  initial={reducedMotion ? { scaleY: 1 } : { scaleY: 0 }}
-                  whileInView={{ scaleY: 1 }}
-                  viewport={{ once: true }}
-                  transition={{ duration: 0.55, delay: idx * 0.07, ease: easeEditorial }}
                 />
               </div>
             ))}
@@ -210,16 +195,12 @@ function WorkspaceVisual({ index }: { index: number }) {
       return (
         <div aria-hidden="true" className="rounded-xl border border-primary/10 bg-surface-1/60 p-5">
           <svg viewBox="0 0 280 86" className="h-20 w-full">
-            <motion.path
+            <path
               d="M 8 68 Q 62 66, 98 48 T 186 30 T 272 14"
               fill="none"
               stroke="#16A34A"
               strokeWidth="3"
               strokeLinecap="round"
-              initial={reducedMotion ? { pathLength: 1 } : { pathLength: 0 }}
-              whileInView={{ pathLength: 1 }}
-              viewport={{ once: true }}
-              transition={{ duration: 1, ease: easeEditorial }}
             />
             {[
               [8, 68],
@@ -267,7 +248,7 @@ function LabeledItemCards({
         const Icon = icons?.[idx];
         return (
           <StaggerItem key={item.label} className="h-full">
-            <HoverLift className={cn(card, 'hover-lift flex h-full flex-col gap-3 p-6')}>
+            <HoverLift className={cn(card, hoverSurface, 'flex h-full flex-col gap-3 p-6')}>
               {Icon && <IconTile icon={Icon} tone={tone} />}
               <div>
                 <h3 className="font-display text-[18px] font-semibold tracking-tight text-primary">
@@ -285,14 +266,12 @@ function LabeledItemCards({
 
 export function HomeWorkspaceSection() {
   const header = (
-    <header className="mx-auto mb-6 max-w-3xl text-center sm:mb-7">
-      <Reveal>
-        <h2 className={cn(h2Class, 'text-balance')}>{HOME_WORKSPACE_CONTENT.heading}</h2>
-        <p className={cn(leadClass, 'mt-3 text-pretty')}>{HOME_WORKSPACE_CONTENT.body}</p>
-        <p className="mt-4 font-display text-base font-semibold text-primary">
-          {HOME_WORKSPACE_CONTENT.listHeading}
-        </p>
-      </Reveal>
+    <header className="mx-auto mb-5 max-w-3xl text-center sm:mb-6">
+      <h2 className={cn(h2Class, 'text-balance')}>{HOME_WORKSPACE_CONTENT.heading}</h2>
+      <p className={cn(leadClass, 'mt-3 text-pretty')}>{HOME_WORKSPACE_CONTENT.body}</p>
+      <p className="mt-4 font-display text-base font-semibold text-primary">
+        {HOME_WORKSPACE_CONTENT.listHeading}
+      </p>
     </header>
   );
 
@@ -362,7 +341,7 @@ export function HomeHowItWorksSection() {
               key={step.title}
               className={cn('h-full', index < 3 ? 'lg:col-span-2' : 'lg:col-span-3')}
             >
-              <HoverLift className={cn(card, 'hover-lift group relative flex h-full flex-col gap-4 overflow-hidden p-6')}>
+              <HoverLift className={cn(card, hoverSurface, 'group relative flex h-full flex-col gap-4 overflow-hidden p-6')}>
                 <motion.span
                   aria-hidden="true"
                   className="absolute inset-x-0 top-0 h-0.5 origin-left bg-[var(--brand-green)]/70"
@@ -396,7 +375,7 @@ export function HomeIntegrationsSection() {
   return (
     <section id="integrations" className="scroll-mt-20 border-y border-primary/10 bg-surface py-16 sm:py-24">
       <div className={cn(container, 'grid items-center gap-10 lg:grid-cols-[1.05fr_0.95fr] lg:gap-12')}>
-        <Reveal direction="right">
+        <Reveal>
           <div>
             <div className="inline-flex items-center gap-3">
               <IconTile icon={Unplug} />
@@ -419,7 +398,7 @@ export function HomeIntegrationsSection() {
           </div>
         </Reveal>
 
-        <Reveal direction="left" delay={0.08}>
+        <Reveal delay={0.08}>
           <div className={cn(card, 'hover-lift bg-surface-1/50 p-6 sm:p-8')}>
             <h3 className="font-display text-xl font-semibold tracking-tight text-primary">
               {HOME_INTEGRATIONS_CONTENT.listHeading}
@@ -438,7 +417,7 @@ export function HomeAnalyticsSection() {
   return (
     <section className="py-16 sm:py-24">
       <div className={cn(container, 'grid items-start gap-10 lg:grid-cols-[1.05fr_0.95fr] lg:gap-12')}>
-        <Reveal direction="right">
+        <Reveal>
           <div>
             <IconTile icon={BarChart3} />
             <h2 className={cn(h2Class, 'mt-5 text-balance')}>{HOME_ANALYTICS_CONTENT.heading}</h2>
@@ -453,7 +432,7 @@ export function HomeAnalyticsSection() {
           </div>
         </Reveal>
 
-        <Reveal direction="left" delay={0.08}>
+        <Reveal delay={0.08}>
           <div className={cn(card, 'hover-lift p-6 sm:p-8')}>
             <div className="flex items-end justify-between gap-4 border-b border-primary/10 pb-4">
               <h3 className="font-display text-xl font-semibold tracking-tight text-primary">
@@ -476,7 +455,7 @@ export function HomeAnalyticsSection() {
             <StaggerContainer className="mt-5 grid gap-3 sm:grid-cols-2" staggerChildren={0.04}>
               {HOME_ANALYTICS_CONTENT.metrics.map((metric) => (
                 <StaggerItem key={metric}>
-                  <div className="hover-lift flex h-full items-start gap-2.5 rounded-xl border border-primary/10 bg-surface-1/50 p-3.5 text-[14.5px] font-medium leading-5 text-primary">
+                  <div className={cn(hoverSurface, 'flex h-full items-start gap-2.5 rounded-xl border border-primary/10 bg-surface-1/50 p-3.5 text-[14.5px] font-medium leading-5 text-primary')}>
                     <Check size={16} strokeWidth={2.5} className="mt-0.5 shrink-0 text-accent" aria-hidden="true" />
                     <span>{metric}</span>
                   </div>
@@ -492,22 +471,35 @@ export function HomeAnalyticsSection() {
 
 export function HomeTradeBlockingSection() {
   const reducedMotion = useReducedMotion();
+  const sectionRef = useRef<HTMLElement>(null);
+  const [inView, setInView] = useState(false);
   const [activeStep, setActiveStep] = useState(0);
   const [paused, setPaused] = useState(false);
 
   useEffect(() => {
-    if (reducedMotion || paused) return;
+    const el = sectionRef.current;
+    if (!el || !('IntersectionObserver' in window)) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setInView(entry.isIntersecting),
+      { threshold: 0.15 },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (reducedMotion || paused || !inView) return;
     const timer = window.setInterval(() => {
       setActiveStep((prev) => (prev + 1) % HOME_TRADE_BLOCKING_CONTENT.steps.length);
     }, 2600);
     return () => window.clearInterval(timer);
-  }, [reducedMotion, paused]);
+  }, [reducedMotion, paused, inView]);
 
   return (
-    <section className="border-y border-primary/10 bg-surface py-16 sm:py-24">
+    <section ref={sectionRef} className="border-y border-primary/10 bg-surface py-16 sm:py-24">
       <div className={container}>
         <div className="grid items-start gap-10 lg:grid-cols-2 lg:gap-12">
-          <Reveal direction="right">
+          <Reveal>
             <div>
               <IconTile icon={ShieldAlert} tone="red" />
               <h2 className={cn(h2Class, 'mt-5 text-balance')}>{HOME_TRADE_BLOCKING_CONTENT.heading}</h2>
@@ -521,7 +513,7 @@ export function HomeTradeBlockingSection() {
             </div>
           </Reveal>
 
-          <Reveal direction="left" delay={0.08}>
+          <Reveal delay={0.08}>
             <div className={cn(card, 'p-6 sm:p-8')}>
               <h3 className="font-display text-2xl font-semibold tracking-tight text-primary">
                 {HOME_TRADE_BLOCKING_CONTENT.subheading}
@@ -544,7 +536,7 @@ export function HomeTradeBlockingSection() {
                         }}
                         aria-current={active ? 'step' : undefined}
                         className={cn(
-                          'flex w-full items-start gap-3.5 rounded-xl border p-4 text-left transition-all duration-300 outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                          'flex w-full items-start gap-3.5 rounded-xl border p-4 text-left transition-[border-color,background-color,box-shadow] duration-200 outline-none focus-visible:ring-2 focus-visible:ring-accent',
                           active && lockout
                             ? 'border-danger/50 bg-danger/[0.06] shadow-xs'
                             : active && warning
@@ -592,7 +584,7 @@ export function HomeTradeBlockingSection() {
             <StaggerContainer className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" staggerChildren={0.05}>
               {HOME_TRADE_BLOCKING_CONTENT.benefits.map((benefit) => (
                 <StaggerItem key={benefit}>
-                  <div className="hover-lift flex items-center gap-3 rounded-xl border border-primary/10 bg-surface px-4 py-3 text-[15px] font-medium text-primary">
+                  <div className={cn(hoverSurface, 'flex items-center gap-3 rounded-xl border border-primary/10 bg-surface px-4 py-3 text-[15px] font-medium text-primary')}>
                     <Check size={17} strokeWidth={2.5} className="shrink-0 text-accent" aria-hidden="true" />
                     <span>{benefit}</span>
                   </div>
@@ -610,7 +602,7 @@ export function HomeDisciplineSection() {
   return (
     <section className="py-16 sm:py-24">
       <div className={cn(container, 'grid items-start gap-10 lg:grid-cols-[1.05fr_0.95fr] lg:gap-12')}>
-        <Reveal direction="right">
+        <Reveal>
           <div>
             <IconTile icon={Compass} />
             <h2 className={cn(h2Class, 'mt-5 text-balance')}>{HOME_DISCIPLINE_CONTENT.heading}</h2>
@@ -625,7 +617,7 @@ export function HomeDisciplineSection() {
           </div>
         </Reveal>
 
-        <Reveal direction="left" delay={0.08}>
+        <Reveal delay={0.08}>
           <div className={cn(card, 'hover-lift p-6 sm:p-8')}>
             <h3 className="font-display text-xl font-semibold tracking-tight text-primary">
               {HOME_DISCIPLINE_CONTENT.listHeading}
@@ -764,7 +756,18 @@ export function HomeCalculatorsIntroSection() {
 
         <Reveal delay={0.08}>
           <div className="mt-8 text-center">
-            <a href="#calculator" className={cn(btnPrimary, 'group')}>
+            <a
+              href="#calculator"
+              onClick={(e) => {
+                const target = document.getElementById('calculator');
+                if (target) {
+                  e.preventDefault();
+                  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+                  target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' });
+                }
+              }}
+              className={cn(btnPrimary, 'group')}
+            >
               {HOME_CALCULATORS_CONTENT.cta}
               <ArrowRight size={16} aria-hidden="true" className="transition-transform duration-200 group-hover:translate-x-0.5" />
             </a>
@@ -797,7 +800,7 @@ export function HomeDisciplineCheckSection() {
           <StaggerContainer className="mt-5 grid gap-3 sm:grid-cols-2" staggerChildren={0.05}>
             {HOME_DISCIPLINE_CHECK_CONTENT.questions.map((question) => (
               <StaggerItem key={question}>
-                <HoverLift className="hover-lift flex h-full items-start gap-3 rounded-xl border border-primary/10 bg-surface p-4 text-[15px] leading-6 text-primary">
+                <HoverLift className={cn(hoverSurface, 'flex h-full items-start gap-3 rounded-xl border border-primary/10 bg-surface p-4 text-[15px] leading-6 text-primary')}>
                   <Check size={17} strokeWidth={2.5} className="mt-1 shrink-0 text-accent" aria-hidden="true" />
                   <span>{question}</span>
                 </HoverLift>
@@ -845,7 +848,7 @@ export function HomePricingSection() {
                 <HoverLift
                   className={cn(
                     'relative flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border p-6 shadow-card lg:p-8',
-                    dark ? 'ink border-white/10' : 'hover-lift border-primary/10 bg-surface',
+                    dark ? 'ink border-white/10' : cn(hoverSurface, 'border-primary/10 bg-surface'),
                   )}
                 >
                   {dark && (

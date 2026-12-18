@@ -16,7 +16,6 @@ import RiskCalculator from '../../components/marketing/RiskCalculator';
 import RiskRewardCalculator from '../../components/marketing/RiskRewardCalculator';
 import FAQSection from '../../components/marketing/FAQSection';
 import FinalCTASection from '../../components/marketing/FinalCTASection';
-import { Reveal } from '../../components/ui/Motion';
 
 export default function Home() {
   return (
@@ -31,12 +30,8 @@ export default function Home() {
       <HomeLunarAiSection />
       <HomeMarketEventsSection />
       <HomeCalculatorsIntroSection />
-      <Reveal>
-        <RiskCalculator />
-      </Reveal>
-      <Reveal>
-        <RiskRewardCalculator />
-      </Reveal>
+      <RiskCalculator />
+      <RiskRewardCalculator />
       <HomeDisciplineCheckSection />
       <HomePricingSection />
       <FAQSection />

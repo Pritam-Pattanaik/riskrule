@@ -8,8 +8,8 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        display: ['Bricolage Grotesque', 'Geist Sans', 'system-ui', 'sans-serif'],
-        sans:    ['Geist', 'Geist Sans', 'system-ui', '-apple-system', 'sans-serif'],
+        display: ['Bricolage Grotesque', 'Bricolage Grotesque Fallback', 'Geist Sans', 'system-ui', 'sans-serif'],
+        sans:    ['Geist', 'Geist Fallback', 'Geist Sans', 'system-ui', '-apple-system', 'sans-serif'],
         mono:    ['DM Mono', 'Geist Mono', 'ui-monospace', 'monospace'],
         serif:   ['Instrument Serif', 'Georgia', 'serif'],
       },

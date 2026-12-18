@@ -57,7 +57,7 @@ export const StaggerContainer = ({
     <motion.div
       initial="hidden"
       whileInView="visible"
-      viewport={{ once: true, margin: "-40px" }}
+      viewport={{ once: true, amount: "some" }}
       variants={variants}
       className={className}
     >
@@ -72,11 +72,11 @@ export const StaggerItem = ({ children, className }: { children: React.ReactNode
   return (
     <motion.div
       variants={{
-        hidden: { opacity: shouldReduceMotion ? 1 : 0, y: shouldReduceMotion ? 0 : 20 },
+        hidden: { opacity: shouldReduceMotion ? 1 : 0, y: shouldReduceMotion ? 0 : 12 },
         visible: { 
           opacity: 1, 
           y: 0, 
-          transition: { duration: 0.6, ease: easeEditorial } 
+          transition: { duration: 0.45, ease: easeEditorial } 
         },
       }}
       className={className}
@@ -128,10 +128,10 @@ export const Reveal = ({
   const getInitialPosition = () => {
     if (shouldReduceMotion || direction === 'none') return { x: 0, y: 0 };
     switch (direction) {
-      case 'up': return { y: 24 };
-      case 'down': return { y: -24 };
-      case 'left': return { x: 24 };
-      case 'right': return { x: -24 };
+      case 'up': return { y: 14 };
+      case 'down': return { y: -14 };
+      case 'left': return { x: 16 };
+      case 'right': return { x: -16 };
     }
   };
 
@@ -139,8 +139,8 @@ export const Reveal = ({
     <motion.div
       initial={{ opacity: shouldReduceMotion ? 1 : 0, ...getInitialPosition() }}
       whileInView={{ opacity: 1, x: 0, y: 0 }}
-      viewport={{ once: true, margin: "-40px" }}
-      transition={{ duration: 0.65, ease: easeEditorial, delay: shouldReduceMotion ? 0 : delay }}
+      viewport={{ once: true, amount: "some" }}
+      transition={{ duration: 0.5, ease: easeEditorial, delay: shouldReduceMotion ? 0 : delay }}
       className={className}
     >
       {children}

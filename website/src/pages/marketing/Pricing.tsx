@@ -39,23 +39,32 @@ export default function Pricing() {
       <PricingSection showCompareLink={false} />
 
       <Section title="Compare plans" lead="See the journal tools and chat allowance included with each plan.">
-        <div className="overflow-x-auto rounded-2xl border border-primary/10 bg-surface shadow-card">
-          <table className="w-full min-w-[640px] border-collapse text-left text-[14.5px]">
+        <div className="w-full min-w-0 overflow-x-auto rounded-2xl border border-primary/10 bg-surface shadow-card">
+          <table className="w-full border-collapse text-left text-[13px] sm:min-w-[640px] sm:text-[14.5px]">
             <thead>
               <tr className="border-b border-primary/10 bg-surface-1">
-                <th scope="col" className="px-5 py-4 font-semibold text-primary">Feature</th>
+                <th scope="col" className="px-3.5 py-3 font-semibold text-primary sm:px-5 sm:py-4">Feature</th>
                 {['Starter', 'PRO', 'ELITE'].map(h => (
-                  <th key={h} scope="col" className={cn('w-28 px-3 py-4 text-center font-semibold', h === 'PRO' ? 'text-accent' : 'text-primary')}>{h}</th>
+                  <th
+                    key={h}
+                    scope="col"
+                    className={cn(
+                      'w-14 whitespace-nowrap px-1.5 py-3 text-center text-xs font-semibold sm:w-28 sm:px-3 sm:py-4 sm:text-[14.5px]',
+                      h === 'PRO' ? 'text-accent' : 'text-primary'
+                    )}
+                  >
+                    {h}
+                  </th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-primary/10">
               {rows.map(r => (
                 <tr key={r.label} className="hover:bg-surface-1/60">
-                  <th scope="row" className="px-5 py-3.5 font-normal text-secondary">{r.label}</th>
-                  <td className="px-3 py-3.5 text-center"><Mark v={r.starter} /></td>
-                  <td className="bg-[var(--brand-green)]/[0.05] px-3 py-3.5 text-center"><Mark v={r.pro} /></td>
-                  <td className="px-3 py-3.5 text-center"><Mark v={r.elite} /></td>
+                  <th scope="row" className="px-3.5 py-3 font-normal text-secondary sm:px-5 sm:py-3.5">{r.label}</th>
+                  <td className="px-1.5 py-3 text-center sm:px-3 sm:py-3.5"><Mark v={r.starter} /></td>
+                  <td className="bg-[var(--brand-green)]/[0.05] px-1.5 py-3 text-center sm:px-3 sm:py-3.5"><Mark v={r.pro} /></td>
+                  <td className="px-1.5 py-3 text-center sm:px-3 sm:py-3.5"><Mark v={r.elite} /></td>
                 </tr>
               ))}
             </tbody>

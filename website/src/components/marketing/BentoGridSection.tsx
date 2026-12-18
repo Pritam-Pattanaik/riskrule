@@ -120,7 +120,7 @@ export default function BentoGridSection() {
                     <ul className="flex flex-wrap items-center gap-2">
                       {[['Dhan', dhan], ['Angel One', angelone], ['Delta Exchange', delta]].map(([name, logo]) => (
                         <li key={name} className="flex items-center gap-2 rounded-lg border border-primary/10 bg-surface py-1.5 pl-2 pr-3 text-[13px] font-medium text-primary shadow-xs">
-                          <img src={logo} alt="" className="h-5 w-5 rounded object-contain" loading="lazy" />
+                          <img src={logo} alt="" width={20} height={20} className="h-5 w-5 shrink-0 rounded object-contain" loading="lazy" />
                           {name}
                         </li>
                       ))}

@@ -35,6 +35,8 @@ export const Logo: React.FC<LogoProps> = ({ variant = 'full', size = 'md', class
       <img
         src={logoUrl}
         alt="RiskRule Logo"
+        width={48}
+        height={48}
         className={`${sizeClasses[size]} object-contain drop-shadow-md ${className}`}
       />
     );
@@ -45,6 +47,8 @@ export const Logo: React.FC<LogoProps> = ({ variant = 'full', size = 'md', class
       <img
         src={logoUrl}
         alt=""
+        width={48}
+        height={48}
         className={`${sizeClasses[size]} object-contain drop-shadow-md shrink-0`}
       />
       <span className={`font-display font-bold tracking-tight text-primary ${textClasses[size]} leading-none`}>

@@ -38,6 +38,9 @@ export default function CylinderCarousel({ label, header, footer, slides }: Cyli
   const section = useRef<HTMLElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLDivElement>(null);
+  const headerBox = useRef<HTMLDivElement>(null);
+  const tabsBox = useRef<HTMLDivElement>(null);
+  const footerBox = useRef<HTMLDivElement>(null);
   const progressBar = useRef<HTMLSpanElement>(null);
   const topInsetRef = useRef(84);
   const travelRef = useRef(0);
@@ -56,7 +59,11 @@ export default function CylinderCarousel({ label, header, footer, slides }: Cyli
     function measure() {
       if (!deck || !sticky || !root) return;
       const tallestPanel = Math.max(...panels.map(panel => panel.offsetHeight));
-      const chrome = Math.max(40, sticky.offsetHeight - deck.offsetHeight);
+      const headerHeight = headerBox.current?.offsetHeight ?? 0;
+      const footerHeight = footerBox.current?.offsetHeight ?? 0;
+      // Reserve fixed upper-bound space for the tab bar so enabling it never flips measure() back to false.
+      const tabsHeight = Math.max(tabsBox.current ? tabsBox.current.offsetHeight + 20 : 0, 108);
+      const chrome = Math.max(40, headerHeight + footerHeight + tabsHeight);
       const inset = Number.parseFloat(getComputedStyle(sticky).top) || 84;
       topInsetRef.current = inset;
       travelRef.current = Math.max(0, root.offsetHeight - sticky.offsetHeight);
@@ -73,8 +80,8 @@ export default function CylinderCarousel({ label, header, footer, slides }: Cyli
     }
 
     const observer = new ResizeObserver(queueMeasure);
-    observer.observe(sticky);
-    observer.observe(root);
+    if (headerBox.current) observer.observe(headerBox.current);
+    if (footerBox.current) observer.observe(footerBox.current);
     panels.forEach(panel => observer.observe(panel));
     window.addEventListener('resize', queueMeasure, { passive: true });
     motion.addEventListener('change', queueMeasure);
@@ -198,10 +205,10 @@ export default function CylinderCarousel({ label, header, footer, slides }: Cyli
       style={{ '--cylinder-steps': count - 1 } as CSSProperties}
     >
       <div ref={stage} className="marketing-cylinder-stage">
-        {header}
+        {header && <div ref={headerBox}>{header}</div>}
 
         {scrolling && (
-          <div className="mx-auto mb-5 max-w-xl">
+          <div ref={tabsBox} className="mx-auto mb-5 max-w-3xl">
             <div
               role="tablist"
               aria-label={`${label} features`}
@@ -274,7 +281,7 @@ export default function CylinderCarousel({ label, header, footer, slides }: Cyli
           </div>
         </div>
 
-        {footer}
+        {footer && <div ref={footerBox}>{footer}</div>}
       </div>
     </section>
   );

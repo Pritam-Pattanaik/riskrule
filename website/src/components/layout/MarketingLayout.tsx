@@ -95,9 +95,13 @@ export default function MarketingLayout() {
 
   useEffect(() => {
     if (location.hash) {
-      document.getElementById(location.hash.slice(1))?.scrollIntoView();
+      const target = document.getElementById(location.hash.slice(1));
+      if (target) {
+        const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' });
+      }
     } else {
-      window.scrollTo(0, 0);
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
     }
     setMobileMenuOpen(false);
   }, [location.pathname, location.hash]);
@@ -132,7 +136,7 @@ export default function MarketingLayout() {
     location.pathname === path || location.pathname.startsWith(path + '/');
 
   return (
-    <div className={cn('landing flex min-h-screen flex-col bg-canvas text-primary', path === '/' ? 'landing-home-route overflow-x-clip' : 'overflow-x-hidden')}>
+    <div className={cn('landing flex min-h-screen flex-col bg-canvas text-primary overflow-x-clip', path === '/' && 'landing-home-route')}>
       <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-md focus:bg-surface focus:px-4 focus:py-2">
         Skip to main content
       </a>
@@ -253,7 +257,7 @@ export default function MarketingLayout() {
         </div>
       )}
 
-      <main id="main-content" tabIndex={-1} className="mt-16 flex-1 scroll-mt-16 outline-none">
+      <main id="main-content" tabIndex={-1} className="mt-16 min-w-0 flex-1 scroll-mt-16 outline-none">
         <Outlet />
       </main>
 

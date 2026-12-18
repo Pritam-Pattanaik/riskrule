@@ -139,7 +139,7 @@ export default function ChatbotWidget({ liftOnMobile = false }: Props) {
           whileHover={{ scale: 1.07 }}
           whileTap={{ scale: 0.94 }}
           className={cn(
-            'group peer relative flex h-16 w-16 items-center justify-center rounded-full transition-all duration-300',
+            'group peer relative flex h-16 w-16 items-center justify-center rounded-full transition-[background-color,border-color,box-shadow] duration-300',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5CFBFF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0F172A]',
             isOpen
               ? 'border border-white/15 bg-[#0F172A] text-white shadow-[0_12px_36px_-8px_rgb(0_0_0/0.55)] hover:bg-[#1E293B]'

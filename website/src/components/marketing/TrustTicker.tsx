@@ -6,9 +6,9 @@ import angelone from '../../assets/brokers/angelone.svg';
 import delta from '../../assets/brokers/delta_exchange_mark.svg';
 
 const brokers = [
-  { name: 'Dhan', logo: dhan },
-  { name: 'Angel One', logo: angelone },
-  { name: 'Delta Exchange', logo: delta },
+  { name: 'Dhan', logo: dhan, width: 28, height: 28 },
+  { name: 'Angel One', logo: angelone, width: 28, height: 28 },
+  { name: 'Delta Exchange', logo: delta, width: 21, height: 28 },
 ];
 
 /** Supported brokers. Only brokers with a working import are listed. */
@@ -20,7 +20,7 @@ export default function TrustTicker({ centered = false }: { centered?: boolean }
         <ul className={cn('flex flex-wrap items-center gap-x-6 gap-y-3', centered && 'justify-center')}>
           {brokers.map(b => (
             <li key={b.name} className="flex items-center gap-2.5">
-              <img src={b.logo} alt="" className="h-7 w-auto max-w-[44px] rounded-md object-contain" loading="lazy" />
+              <img src={b.logo} alt="" width={b.width} height={b.height} className="h-7 w-auto shrink-0 rounded-md object-contain" />
               <span className="text-[15px] font-semibold text-primary">{b.name}</span>
             </li>
           ))}

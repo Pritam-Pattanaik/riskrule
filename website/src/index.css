@@ -9,6 +9,47 @@
 @import 'tailwindcss/components';
 @import 'tailwindcss/utilities';
 
+/* Metric-adjusted fallback faces minimize layout shift before Google Fonts arrive */
+@font-face {
+  font-family: 'Geist Fallback';
+  src: local('Arial');
+  font-weight: 400;
+  size-adjust: 101.48%;
+  ascent-override: 99.53%;
+  descent-override: 29.56%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Geist Fallback';
+  src: local('Arial');
+  font-weight: 500;
+  size-adjust: 103.78%;
+  ascent-override: 97.32%;
+  descent-override: 28.91%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Geist Fallback';
+  src: local('Arial Bold'), local('Arial');
+  font-weight: 600 700;
+  size-adjust: 100%;
+  ascent-override: 101%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Bricolage Grotesque Fallback';
+  src: local('Arial Bold'), local('Arial');
+  font-weight: 500 800;
+  size-adjust: 90.22%;
+  ascent-override: 103.08%;
+  descent-override: 29.93%;
+  line-gap-override: 0%;
+}
+
 /* ─────────────────────────────────────────────────────────────
    DESIGN TOKENS & COLOR SYSTEM (WCAG 2.2 AA / AAA VALIDATED)
    ───────────────────────────────────────────────────────────── */
@@ -266,16 +307,15 @@
 
   html {
     color-scheme: light dark;
-    scroll-behavior: smooth;
   }
 
   body {
     background-color: rgb(var(--color-canvas));
     color: rgb(var(--color-text-primary));
-    font-family: 'Geist', 'Geist Sans', system-ui, -apple-system, sans-serif;
+    font-family: 'Geist', 'Geist Fallback', 'Geist Sans', system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    overflow-x: hidden;
+    overflow-x: clip;
     scrollbar-width: thin;
     scrollbar-color: rgb(var(--color-border-rgb) / 0.15) transparent;
     transition: background-color 0.3s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1);
@@ -318,11 +358,11 @@
   }
 
   .font-display {
-    font-family: 'Bricolage Grotesque', 'Geist Sans', system-ui, sans-serif;
+    font-family: 'Bricolage Grotesque', 'Bricolage Grotesque Fallback', 'Geist Sans', system-ui, sans-serif;
   }
 
   .font-sans {
-    font-family: 'Geist', 'Geist Sans', system-ui, -apple-system, sans-serif;
+    font-family: 'Geist', 'Geist Fallback', 'Geist Sans', system-ui, -apple-system, sans-serif;
   }
 
   .font-mono-stat {
