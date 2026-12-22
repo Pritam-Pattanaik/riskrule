@@ -32,6 +32,79 @@
     <link id="rr-fonts" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=DM+Mono:wght@400;500&family=Geist:wght@400;500;600;700&family=Instrument+Serif&display=fallback" rel="stylesheet" />
     <title>RiskRule</title>
     <!-- page-metadata -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://riskrule.in/#organization",
+            "name": "RiskRule",
+            "url": "https://riskrule.in/",
+            "description": "RiskRule provides trading journal, analytics, AI coaching and risk-management tools for traders."
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://riskrule.in/#website",
+            "url": "https://riskrule.in/",
+            "name": "RiskRule",
+            "publisher": {
+              "@id": "https://riskrule.in/#organization"
+            },
+            "inLanguage": "en-IN"
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://riskrule.in/#software",
+            "name": "RiskRule",
+            "url": "https://riskrule.in/",
+            "description": "A web-based trading journal and risk-management platform that helps traders organise trade records, analyse performance, review trading behaviour and use AI-powered coaching through Lunar AI.",
+            "applicationCategory": "FinanceApplication",
+            "operatingSystem": "Web browser",
+            "provider": {
+              "@id": "https://riskrule.in/#organization"
+            },
+            "featureList": [
+              "Trading journal and trade-history organisation",
+              "Supported broker and trading-platform synchronisation",
+              "Trading performance analytics",
+              "Trading behaviour review",
+              "Lunar AI-powered trading coaching",
+              "Configurable trading rules and risk-management controls",
+              "Position size calculator",
+              "Risk-to-reward calculator",
+              "Profitability and trading expectancy analysis"
+            ],
+            "offers": [
+              {
+                "@type": "Offer",
+                "name": "Starter",
+                "price": "0",
+                "priceCurrency": "INR",
+                "url": "https://riskrule.in/pricing",
+                "description": "Free plan."
+              },
+              {
+                "@type": "Offer",
+                "name": "PRO",
+                "price": "14388",
+                "priceCurrency": "INR",
+                "url": "https://riskrule.in/pricing",
+                "description": "₹1,199 per month, billed yearly at ₹14,388."
+              },
+              {
+                "@type": "Offer",
+                "name": "ELITE",
+                "price": "38388",
+                "priceCurrency": "INR",
+                "url": "https://riskrule.in/pricing",
+                "description": "₹3,199 per month, billed yearly at ₹38,388."
+              }
+            ]
+          }
+        ]
+      }
+    </script>
   </head>
   <body class="bg-canvas text-primary antialiased selection:bg-iris/20 selection:text-primary">
     <div id="root"></div>
