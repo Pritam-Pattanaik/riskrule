@@ -299,16 +299,36 @@ export default function Signup() {
               </div>
             </div>
 
-            <label className="flex min-h-11 cursor-pointer items-start gap-2.5 py-1.5 text-sm leading-5 text-secondary">
-              <input
-                id="terms"
-                type="checkbox"
-                required
-                checked={termsAccepted}
-                onChange={event => setTermsAccepted(event.target.checked)}
-                aria-invalid={!!validation.errorFor('terms')} aria-describedby={validation.errorFor('terms') ? 'terms-error' : undefined}
-                className="mt-0.5 size-5 shrink-0 cursor-pointer accent-accent"
-              />
+            <label
+              htmlFor="terms"
+              className="group flex min-h-11 cursor-pointer items-start gap-3 py-1.5 text-sm leading-5 text-secondary"
+            >
+              <span className="relative mt-0.5 flex size-5 shrink-0 items-center justify-center">
+                <input
+                  id="terms"
+                  type="checkbox"
+                  required
+                  checked={termsAccepted}
+                  onChange={event => setTermsAccepted(event.target.checked)}
+                  aria-invalid={!!validation.errorFor('terms')}
+                  aria-describedby={validation.errorFor('terms') ? 'terms-error' : undefined}
+                  className="peer sr-only"
+                />
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'flex size-5 items-center justify-center rounded-md border bg-surface transition-all duration-150',
+                    'peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--brand-green)] peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-surface',
+                    termsAccepted
+                      ? 'border-[var(--brand-green)] bg-[var(--brand-green)] text-[#0F172A] shadow-xs'
+                      : validation.errorFor('terms')
+                        ? 'border-danger bg-danger/5'
+                        : 'border-primary/25 group-hover:border-[var(--brand-green)]/70',
+                  )}
+                >
+                  {termsAccepted && <Check size={14} strokeWidth={3} />}
+                </span>
+              </span>
               <span>I agree to the <Link to="/terms" target="_blank" rel="noopener noreferrer" className="font-medium text-accent underline">terms and conditions</Link> and confirm I am a professional market participant.</span>
             </label>
 
