@@ -37,8 +37,8 @@ export const WHAT_IS_TRADING_JOURNAL_META = {
   description:
     'Learn what a trading journal is, how to track trading performance and improve discipline. Explore RiskRule an AI-powered trading journal software in India.',
   canonical: WHAT_IS_TRADING_JOURNAL_CANONICAL,
-  publishedDate: '2027-01-01',
-  publishedLabel: '1 January 2027',
+  publishedDate: '2026-12-31',
+  publishedLabel: '31 December 2026',
   articleSection: 'Trading Education',
   readTime: '7 min read',
   author: 'RiskRule',
@@ -109,8 +109,8 @@ export const WHAT_IS_TRADING_JOURNAL_SCHEMAS = [
       name: 'RiskRule',
       url: 'https://riskrule.in/',
     },
-    datePublished: '2027-01-01',
-    dateModified: '2027-01-01',
+    datePublished: '2026-12-31',
+    dateModified: '2026-12-31',
     articleSection: 'Trading Education',
     keywords: [
       'best Trading Journal software in India',

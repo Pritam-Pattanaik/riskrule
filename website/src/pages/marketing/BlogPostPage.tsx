@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   Brain,
   Calendar,
   Check,
@@ -11,6 +13,8 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  FileText,
+  HelpCircle,
   Link2,
   List,
   Plus,
@@ -20,7 +24,7 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
-import { btnOnInk, btnPrimary, btnSecondary, container } from '../../components/marketing/MarketingBits';
+import { btnPrimary, btnSecondary, container } from '../../components/marketing/MarketingBits';
 import {
   WHAT_IS_TRADING_JOURNAL_CANONICAL,
   WHAT_IS_TRADING_JOURNAL_FAQS,
@@ -151,10 +155,10 @@ const consecutiveLossSteps: readonly {
 ];
 
 const h2Style =
-  'mt-2 font-display text-[26px] font-bold leading-[1.16] tracking-[-0.025em] text-primary sm:text-[32px]';
+  'mt-2.5 font-display text-[26px] font-bold leading-[1.16] tracking-[-0.025em] text-primary sm:text-[31px]';
 const h3Style =
-  'font-display text-[19.5px] font-semibold leading-[1.3] tracking-[-0.015em] text-primary sm:text-[21px]';
-const pStyle = 'text-[16.5px] leading-[1.8] text-secondary sm:text-[17px]';
+  'font-display text-[19px] font-semibold leading-[1.3] tracking-[-0.015em] text-primary sm:text-[20.5px]';
+const pStyle = 'text-[16.5px] leading-[1.82] text-secondary sm:text-[17px]';
 const inlineLinkStyle =
   'font-medium text-accent underline decoration-[var(--brand-green)]/45 underline-offset-4 transition-colors hover:text-accent-hover hover:decoration-accent';
 const sectionDividerStyle = 'scroll-mt-24 border-t border-primary/[0.08] pt-10 sm:pt-12';
@@ -163,9 +167,8 @@ function SectionEyebrow({ number }: { number: string }) {
   return (
     <span
       aria-hidden="true"
-      className="inline-flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-accent"
+      className="inline-flex h-6 items-center gap-1.5 rounded-full border border-[#22C55E]/25 bg-[#E6F9EE] px-2.5 font-mono text-[11px] font-bold tracking-[0.08em] text-[#047857]"
     >
-      <span className="h-px w-5 bg-[var(--brand-green)]" />
       {number}
     </span>
   );
@@ -182,7 +185,7 @@ function MetricHeading({
     <div className="flex items-center gap-3.5">
       <span
         aria-hidden="true"
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--brand-green)]/25 bg-[var(--brand-green)]/10 text-accent"
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#22C55E]/25 bg-[#E6F9EE] text-[#0E9F6E] shadow-xs"
       >
         <Icon size={18} strokeWidth={1.85} />
       </span>
@@ -261,6 +264,7 @@ export default function BlogPostPage() {
   }
 
   const allFaqsExpanded = openFaqIndices.length === WHAT_IS_TRADING_JOURNAL_FAQS.length;
+  const roundedProgress = Math.round(readingProgress);
 
   const toggleFaq = (idx: number) => {
     setOpenFaqIndices(prev =>
@@ -285,6 +289,12 @@ export default function BlogPostPage() {
     }
   };
 
+  const scrollToTop = () => {
+    if (typeof window === 'undefined') return;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+  };
+
   return (
     <div className="w-full bg-canvas text-primary">
       {/* Subtle fixed reading progress bar below h-16 marketing header */}
@@ -299,19 +309,18 @@ export default function BlogPostPage() {
       </div>
 
       <article className="pb-16 sm:pb-24">
-        {/* Editorial Hero Band */}
-        <div className="relative overflow-hidden border-b border-primary/[0.08] pb-10 pt-8 sm:pb-14 sm:pt-12">
+        {/* Compact Above-the-Fold 2-Column Editorial Hero */}
+        <div className="relative overflow-hidden border-b border-primary/[0.08] bg-gradient-to-br from-[#F9FCFA] via-[#F2FBF6] to-[#E6F8EE]">
           <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-            <div className="floor-grid opacity-45" />
-            <div className="absolute left-1/2 top-0 h-[28rem] w-[48rem] -translate-x-1/2 rounded-full bg-[var(--brand-green)]/[0.09] blur-[120px]" />
-            <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-canvas to-transparent" />
+            <div className="absolute -right-24 -top-24 h-[26rem] w-[34rem] rounded-full bg-[#4ADE80]/[0.18] blur-[110px]" />
+            <div className="absolute bottom-[-6rem] left-[10%] h-[18rem] w-[24rem] rounded-full bg-white/75 blur-[90px]" />
           </div>
 
-          <div className={cn(container, 'relative')}>
-            <div className="mx-auto max-w-[1080px]">
+          <div className={cn(container, 'relative pb-10 pt-7 sm:pb-12 sm:pt-9 lg:pb-12 lg:pt-10')}>
+            <div className="mx-auto max-w-[1120px]">
               <nav
                 aria-label="Breadcrumb"
-                className="mb-6 flex flex-wrap items-center gap-1.5 text-[13px] text-tertiary"
+                className="mb-5 flex flex-wrap items-center gap-1.5 text-[13px] text-tertiary"
               >
                 <Link to="/" className="rounded transition-colors hover:text-accent">
                   Home
@@ -326,69 +335,100 @@ export default function BlogPostPage() {
                 </span>
               </nav>
 
-              <header className="max-w-[840px]">
-                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 text-[13px] text-tertiary">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--brand-green)]/25 bg-[var(--brand-green)]/10 px-3 py-1 text-[12px] font-semibold text-accent">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--brand-green)]" aria-hidden="true" />
-                    {WHAT_IS_TRADING_JOURNAL_META.articleSection}
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/10 bg-surface/80 px-3 py-1 text-secondary">
-                    <Calendar size={13} className="text-tertiary" aria-hidden="true" />
-                    <time dateTime={WHAT_IS_TRADING_JOURNAL_META.publishedDate}>
-                      {WHAT_IS_TRADING_JOURNAL_META.publishedLabel}
-                    </time>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/10 bg-surface/80 px-3 py-1 text-secondary">
-                    <Clock size={13} className="text-tertiary" aria-hidden="true" />
-                    {WHAT_IS_TRADING_JOURNAL_META.readTime}
-                  </span>
-                  <span className="inline-flex items-center gap-2 pl-0.5 text-secondary">
-                    <span
-                      className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[var(--brand-green)]/30 bg-[#0B1C18] font-mono text-[9.5px] font-bold text-[#86EFAC]"
-                      aria-hidden="true"
-                    >
-                      RR
+              <div className="grid items-center gap-8 lg:grid-cols-[1.15fr_0.85fr] lg:gap-10">
+                <header>
+                  {/* Clean single-line metadata row */}
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13.5px] text-secondary">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#22C55E]/25 bg-[#E6F9EE] px-3 py-0.5 text-[12px] font-semibold text-[#047857]">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--brand-green)]" aria-hidden="true" />
+                      {WHAT_IS_TRADING_JOURNAL_META.articleSection}
                     </span>
-                    <span className="font-medium">By {WHAT_IS_TRADING_JOURNAL_META.author}</span>
-                  </span>
-                </div>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Calendar size={14} className="text-tertiary" aria-hidden="true" />
+                      <time dateTime={WHAT_IS_TRADING_JOURNAL_META.publishedDate}>
+                        {WHAT_IS_TRADING_JOURNAL_META.publishedLabel}
+                      </time>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock size={14} className="text-tertiary" aria-hidden="true" />
+                      {WHAT_IS_TRADING_JOURNAL_META.readTime}
+                    </span>
+                    <span className="inline-flex items-center gap-2">
+                      <span
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[#22C55E]/30 bg-[#0B1C18] font-mono text-[9.5px] font-bold text-[#86EFAC]"
+                        aria-hidden="true"
+                      >
+                        RR
+                      </span>
+                      <span className="font-medium text-primary/85">By {WHAT_IS_TRADING_JOURNAL_META.author}</span>
+                    </span>
+                  </div>
 
-                <h1 className="mt-5 text-balance font-display text-[32px] font-bold leading-[1.08] tracking-[-0.035em] text-primary sm:text-[44px] lg:text-[52px]">
-                  {WHAT_IS_TRADING_JOURNAL_META.headline}
-                </h1>
-              </header>
+                  <h1 className="mt-4 text-balance font-display text-[30px] font-bold leading-[1.09] tracking-[-0.032em] text-primary sm:text-[38px] lg:text-[44px]">
+                    {WHAT_IS_TRADING_JOURNAL_META.headline}
+                  </h1>
 
-              <figure className="relative mt-8 sm:mt-10">
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -inset-3 rounded-[28px] bg-gradient-to-br from-[var(--brand-green)]/16 via-transparent to-[#0E9F6E]/12 blur-2xl"
-                />
-                <img
-                  src={WHAT_IS_TRADING_JOURNAL_IMAGE_PATH}
-                  alt={WHAT_IS_TRADING_JOURNAL_IMAGE_ALT}
-                  width={1200}
-                  height={630}
-                  loading="eager"
-                  decoding="async"
-                  className="relative aspect-[1200/630] w-full rounded-2xl border border-primary/10 bg-surface-1 object-cover shadow-raised sm:rounded-3xl"
-                />
-              </figure>
+                  {/* Guide highlights + quick jump */}
+                  <div className="mt-6 flex flex-wrap items-center gap-2.5">
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-primary/10 bg-white/90 px-3 py-1 text-[12px] font-medium text-primary/80 shadow-xs"
+                    >
+                      <FileText size={13} className="text-[#0E9F6E]" />2 Reference Tables
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-primary/10 bg-white/90 px-3 py-1 text-[12px] font-medium text-primary/80 shadow-xs"
+                    >
+                      <HelpCircle size={13} className="text-[#0E9F6E]" />7 FAQs
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-primary/10 bg-white/90 px-3 py-1 text-[12px] font-medium text-primary/80 shadow-xs"
+                    >
+                      <ShieldCheck size={13} className="text-[#0E9F6E]" />
+                      Risk Discipline
+                    </span>
+                    <a
+                      href="#faq"
+                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12.5px] font-semibold text-[#047857] transition-colors hover:text-[#065f46]"
+                    >
+                      Jump to FAQs
+                      <ArrowDown size={13} aria-hidden="true" />
+                    </a>
+                  </div>
+                </header>
+
+                <figure className="relative mx-auto w-full max-w-[520px] lg:max-w-none">
+                  <div className="overflow-hidden rounded-[22px] border border-primary/10 bg-white p-2 shadow-[0_24px_60px_-20px_rgba(34,197,94,0.28),0_4px_20px_-6px_rgba(15,23,42,0.08)]">
+                    <img
+                      src={WHAT_IS_TRADING_JOURNAL_IMAGE_PATH}
+                      alt={WHAT_IS_TRADING_JOURNAL_IMAGE_ALT}
+                      width={1200}
+                      height={630}
+                      loading="eager"
+                      decoding="async"
+                      className="aspect-[1200/630] w-full rounded-[15px] bg-surface-1 object-cover"
+                    />
+                  </div>
+                </figure>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Main Content + Sticky Table of Contents */}
+        {/* Main Reading View + Sticky Desktop Sidebar */}
         <div className={cn(container, 'mt-10 sm:mt-14')}>
-          <div className="mx-auto grid max-w-[1080px] gap-10 lg:grid-cols-[minmax(0,1fr)_276px] lg:items-start lg:gap-12">
-            <div className="min-w-0 max-w-[748px] space-y-11 sm:space-y-12">
+          <div className="mx-auto grid max-w-[1120px] gap-10 lg:grid-cols-[minmax(0,1fr)_272px] lg:items-start lg:gap-12">
+            <div className="min-w-0 max-w-[720px] space-y-11 sm:space-y-12">
               {/* Mobile / Tablet Quick Jump Card */}
-              <div className="rounded-2xl border border-primary/10 bg-surface shadow-xs lg:hidden">
+              <div className="rounded-2xl border border-primary/10 bg-white shadow-xs lg:hidden">
                 <button
                   type="button"
                   onClick={() => setMobileTocOpen(prev => !prev)}
                   aria-expanded={mobileTocOpen}
                   aria-controls="mobile-blog-toc"
-                  className="flex min-h-12 w-full items-center justify-between gap-3 px-4 py-3 text-left text-[14px] font-semibold text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-2xl"
+                  className="flex min-h-12 w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left text-[14px] font-semibold text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   <span className="inline-flex items-center gap-2">
                     <List size={16} className="text-accent" aria-hidden="true" />
@@ -430,7 +470,7 @@ export default function BlogPostPage() {
 
               {/* Opening Introduction */}
               <section aria-label="Introduction" className="space-y-5">
-                <p className="text-[18px] leading-[1.74] text-primary/90 sm:text-[19px] sm:leading-[1.76]">
+                <p className="border-l-[3px] border-[var(--brand-green)]/65 pl-5 text-[18px] leading-[1.74] text-primary/95 sm:text-[19px]">
                   Every trade tells a story. It shows what a trader expected from the market, why they entered a
                   position, how they managed risk and what happened when the trade closed. However, many traders
                   focus only on the final profit or loss and overlook the decisions that led to that result. This is
@@ -457,14 +497,16 @@ export default function BlogPostPage() {
               {/* About RiskRule — Executive Overview Card */}
               <section
                 id="about-riskrule"
-                className="scroll-mt-24 overflow-hidden rounded-2xl border border-primary/10 border-l-4 border-l-[var(--brand-green)] bg-surface shadow-card"
+                className="scroll-mt-24 overflow-hidden rounded-2xl border border-[#22C55E]/25 bg-gradient-to-br from-white via-[#F9FDFA] to-[#EEFBF3] shadow-card"
               >
                 <div
                   aria-hidden="true"
-                  className="flex items-center gap-2 border-b border-primary/[0.07] bg-surface-1/55 px-6 py-3 sm:px-8"
+                  className="flex items-center gap-2.5 border-b border-[#22C55E]/15 bg-[#E6F9EE]/60 px-6 py-3 sm:px-8"
                 >
-                  <ShieldCheck size={15} className="text-accent" />
-                  <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.09em] text-secondary">
+                  <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#0B1C18] font-mono text-[9px] font-bold text-[#86EFAC]">
+                    RR
+                  </span>
+                  <span className="font-mono text-[11px] font-bold uppercase tracking-[0.1em] text-[#047857]">
                     Platform Overview
                   </span>
                 </div>
@@ -512,7 +554,7 @@ export default function BlogPostPage() {
                   to correct it.
                 </p>
                 <p className={pStyle}>A well-maintained trading journal can help with:</p>
-                <ul className="my-5 grid gap-2.5 rounded-2xl border border-primary/10 bg-surface p-5 shadow-xs sm:grid-cols-2 sm:gap-3 sm:p-6">
+                <ul className="my-5 grid gap-3 rounded-2xl border border-primary/[0.08] bg-white p-5 shadow-xs sm:grid-cols-2 sm:gap-3.5 sm:p-6">
                   {journalBenefits.map(item => (
                     <li
                       key={item}
@@ -550,59 +592,66 @@ export default function BlogPostPage() {
                 <p className={pStyle}>Here are some important reasons to maintain a trading journal.</p>
 
                 <div className="space-y-4 pt-2">
-                  <div className="rounded-2xl border border-primary/[0.09] border-l-[3px] border-l-[var(--brand-green)]/70 bg-surface p-5 shadow-xs sm:p-6">
-                    <h3 className={h3Style}>1. Identify Repeated Trading Mistakes</h3>
-                    <p className={cn(pStyle, 'mt-2.5')}>
-                      Traders sometimes repeat the same mistakes without recognising them. These may include entering
-                      trades without a clear setup, exiting positions too early, increasing position sizes after losses
-                      or ignoring predefined stop-loss levels.
-                    </p>
-                    <p className={cn(pStyle, 'mt-3')}>
-                      Recording these decisions makes recurring patterns easier to identify.
-                    </p>
-                  </div>
-
-                  <div className="rounded-2xl border border-primary/[0.09] border-l-[3px] border-l-[var(--brand-green)]/70 bg-surface p-5 shadow-xs sm:p-6">
-                    <h3 className={h3Style}>2. Improve Trading Discipline</h3>
-                    <p className={cn(pStyle, 'mt-2.5')}>
-                      A trading plan is useful only when it is followed consistently. A journal allows traders to
-                      compare their actual behaviour with their predefined trading rules.
-                    </p>
-                    <p className={cn(pStyle, 'mt-3')}>
-                      For example, if a trader plans to take a maximum of four trades per session but regularly exceeds
-                      that limit, reviewing the journal can reveal the pattern.
-                    </p>
-                  </div>
-
-                  <div className="rounded-2xl border border-primary/[0.09] border-l-[3px] border-l-[var(--brand-green)]/70 bg-surface p-5 shadow-xs sm:p-6">
-                    <h3 className={h3Style}>3. Understand Risk and Reward</h3>
-                    <p className={cn(pStyle, 'mt-2.5')}>
-                      Tracking the risk taken on each trade alongside its outcome helps traders evaluate whether their
-                      approach is consistent with their risk management plan.
-                    </p>
-                    <p className={cn(pStyle, 'mt-3')}>
-                      Metrics such as average win, average loss, risk-to-reward ratio and maximum drawdown provide a
-                      clearer picture than profit alone.
-                    </p>
-                  </div>
-
-                  <div className="rounded-2xl border border-primary/[0.09] border-l-[3px] border-l-[var(--brand-green)]/70 bg-surface p-5 shadow-xs sm:p-6">
-                    <h3 className={h3Style}>4. Evaluate Trading Strategies</h3>
-                    <p className={cn(pStyle, 'mt-2.5')}>
-                      A strategy may perform well under certain market conditions but poorly under others. Reviewing
-                      trades by setup, instrument, time or market condition can help traders understand where their
-                      approach is more effective.
-                    </p>
-                  </div>
-
-                  <div className="rounded-2xl border border-primary/[0.09] border-l-[3px] border-l-[var(--brand-green)]/70 bg-surface p-5 shadow-xs sm:p-6">
-                    <h3 className={h3Style}>5. Make Decisions Based on Data</h3>
-                    <p className={cn(pStyle, 'mt-2.5')}>
-                      Memory can be selective, especially after a profitable or losing session. A trading journal
-                      provides a recorded history that traders can review instead of relying entirely on how they
-                      remember their performance.
-                    </p>
-                  </div>
+                  {[
+                    {
+                      num: '01',
+                      heading: '1. Identify Repeated Trading Mistakes',
+                      paragraphs: [
+                        'Traders sometimes repeat the same mistakes without recognising them. These may include entering trades without a clear setup, exiting positions too early, increasing position sizes after losses or ignoring predefined stop-loss levels.',
+                        'Recording these decisions makes recurring patterns easier to identify.',
+                      ],
+                    },
+                    {
+                      num: '02',
+                      heading: '2. Improve Trading Discipline',
+                      paragraphs: [
+                        'A trading plan is useful only when it is followed consistently. A journal allows traders to compare their actual behaviour with their predefined trading rules.',
+                        'For example, if a trader plans to take a maximum of four trades per session but regularly exceeds that limit, reviewing the journal can reveal the pattern.',
+                      ],
+                    },
+                    {
+                      num: '03',
+                      heading: '3. Understand Risk and Reward',
+                      paragraphs: [
+                        'Tracking the risk taken on each trade alongside its outcome helps traders evaluate whether their approach is consistent with their risk management plan.',
+                        'Metrics such as average win, average loss, risk-to-reward ratio and maximum drawdown provide a clearer picture than profit alone.',
+                      ],
+                    },
+                    {
+                      num: '04',
+                      heading: '4. Evaluate Trading Strategies',
+                      paragraphs: [
+                        'A strategy may perform well under certain market conditions but poorly under others. Reviewing trades by setup, instrument, time or market condition can help traders understand where their approach is more effective.',
+                      ],
+                    },
+                    {
+                      num: '05',
+                      heading: '5. Make Decisions Based on Data',
+                      paragraphs: [
+                        'Memory can be selective, especially after a profitable or losing session. A trading journal provides a recorded history that traders can review instead of relying entirely on how they remember their performance.',
+                      ],
+                    },
+                  ].map(item => (
+                    <div
+                      key={item.num}
+                      className="rounded-2xl border border-primary/[0.08] bg-white p-5 shadow-xs transition-colors hover:border-[#22C55E]/30 sm:p-6"
+                    >
+                      <div className="flex items-start justify-between gap-4">
+                        <h3 className={h3Style}>{item.heading}</h3>
+                        <span
+                          aria-hidden="true"
+                          className="shrink-0 font-mono text-[11.5px] font-semibold text-tertiary"
+                        >
+                          {item.num}
+                        </span>
+                      </div>
+                      {item.paragraphs.map((text, idx) => (
+                        <p key={idx} className={cn(pStyle, idx === 0 ? 'mt-2.5' : 'mt-3')}>
+                          {text}
+                        </p>
+                      ))}
+                    </div>
+                  ))}
                 </div>
               </section>
 
@@ -625,9 +674,9 @@ export default function BlogPostPage() {
                   >
                     Swipe to view table <ArrowRight size={12} />
                   </p>
-                  <div className="overflow-x-auto rounded-2xl border border-primary/10 bg-surface shadow-card">
+                  <div className="overflow-x-auto rounded-2xl border border-primary/10 bg-white shadow-card">
                     <table className="w-full min-w-[520px] border-collapse text-left text-[15px] leading-6">
-                      <thead className="bg-[#0B1C18] text-white">
+                      <thead className="bg-[#081920] text-white">
                         <tr>
                           <th scope="col" className="w-[38%] px-5 py-4 text-[13.5px] font-semibold tracking-wide">
                             Trading detail
@@ -672,8 +721,8 @@ export default function BlogPostPage() {
                   Traders should monitor multiple performance indicators and review them regularly.
                 </p>
 
-                <div className="space-y-8 pt-2">
-                  <div className="space-y-3">
+                <div className="space-y-5 pt-2">
+                  <div className="space-y-3 rounded-2xl border border-primary/[0.08] bg-white p-5 shadow-xs sm:p-6">
                     <MetricHeading icon={TrendingUp}>1. Monitor Your Profit and Loss</MetricHeading>
                     <p className={pStyle}>
                       Start by recording the profit or loss from every completed trade. Review daily, weekly and
@@ -684,7 +733,7 @@ export default function BlogPostPage() {
                     </p>
                   </div>
 
-                  <div className="space-y-3 border-t border-primary/[0.07] pt-7">
+                  <div className="space-y-3 rounded-2xl border border-primary/[0.08] bg-white p-5 shadow-xs sm:p-6">
                     <MetricHeading icon={Target}>2. Track Your Win Rate</MetricHeading>
                     <p className={pStyle}>
                       Win rate represents the percentage of completed trades that are profitable.
@@ -698,7 +747,7 @@ export default function BlogPostPage() {
                     </p>
                   </div>
 
-                  <div className="space-y-3 border-t border-primary/[0.07] pt-7">
+                  <div className="space-y-3 rounded-2xl border border-primary/[0.08] bg-white p-5 shadow-xs sm:p-6">
                     <MetricHeading icon={Scale}>3. Evaluate Your Risk-to-Reward Ratio</MetricHeading>
                     <p className={pStyle}>
                       Risk-to-reward ratio compares the amount you are willing to risk with the potential reward you
@@ -713,7 +762,7 @@ export default function BlogPostPage() {
                     </p>
                   </div>
 
-                  <div className="space-y-3 border-t border-primary/[0.07] pt-7">
+                  <div className="space-y-3 rounded-2xl border border-primary/[0.08] bg-white p-5 shadow-xs sm:p-6">
                     <MetricHeading icon={TrendingDown}>4. Review Maximum Drawdown</MetricHeading>
                     <p className={pStyle}>
                       Drawdown measures the decline in account value from a previous peak to a subsequent low.
@@ -724,13 +773,13 @@ export default function BlogPostPage() {
                     </p>
                   </div>
 
-                  <div className="space-y-3 border-t border-primary/[0.07] pt-7">
+                  <div className="space-y-3 rounded-2xl border border-primary/[0.08] bg-white p-5 shadow-xs sm:p-6">
                     <MetricHeading icon={Brain}>5. Analyse Your Trading Behaviour</MetricHeading>
                     <p className={pStyle}>
                       Financial metrics alone cannot explain every trading mistake. Traders should also review
                       behaviours such as:
                     </p>
-                    <ul className="my-4 space-y-2.5 rounded-2xl border border-amber-500/25 bg-amber-50/55 p-5 shadow-xs dark:border-amber-400/20 dark:bg-amber-950/20 sm:p-6">
+                    <ul className="my-4 space-y-2.5 rounded-xl border border-amber-500/25 bg-amber-50/55 p-4 dark:border-amber-400/20 dark:bg-amber-950/20 sm:p-5">
                       {behaviourPitfalls.map(item => (
                         <li
                           key={item}
@@ -771,12 +820,12 @@ export default function BlogPostPage() {
                 <p className={pStyle}>
                   A trading analytics platform can bring several important functions together:
                 </p>
-                <ul className="my-5 grid gap-3 sm:grid-cols-2">
+                <ul className="my-5 grid gap-3.5 sm:grid-cols-2">
                   {analyticsFunctions.map((item, idx) => (
                     <li
                       key={item.label}
                       className={cn(
-                        'rounded-2xl border border-primary/10 bg-surface p-5 text-[15.5px] leading-[1.68] text-secondary shadow-xs',
+                        'rounded-2xl border border-primary/10 border-t-[3px] border-t-[var(--brand-green)]/70 bg-white p-5 text-[15.5px] leading-[1.68] text-secondary shadow-xs',
                         idx === analyticsFunctions.length - 1 && 'sm:col-span-2',
                       )}
                     >
@@ -804,7 +853,7 @@ export default function BlogPostPage() {
                   A trading journal becomes more useful when traders can connect performance tracking with practical
                   risk management.
                 </p>
-                <p className="rounded-2xl border border-[var(--brand-green)]/25 bg-[var(--brand-green)]/[0.06] px-5 py-4 text-[16.5px] font-semibold leading-[1.7] text-primary sm:px-6 sm:text-[17px]">
+                <p className="rounded-2xl border border-[#22C55E]/25 bg-[#EEFBF3] px-5 py-4 text-[16.5px] font-semibold leading-[1.7] text-primary sm:px-6 sm:text-[17px]">
                   RiskRule is an AI-powered trading journal and risk management platform designed to help traders
                   understand their execution patterns, evaluate performance and maintain predefined trading rules.
                 </p>
@@ -815,7 +864,7 @@ export default function BlogPostPage() {
                 <p className={pStyle}>Here is how RiskRule supports a more structured trading process.</p>
 
                 <div className="space-y-5 pt-2">
-                  <div className="rounded-2xl border border-primary/10 bg-surface p-5 shadow-xs sm:p-6">
+                  <div className="rounded-2xl border border-primary/[0.08] bg-white p-5 shadow-xs sm:p-6">
                     <h3 className={h3Style}>1. Organised Trade Journaling and Performance Tracking</h3>
                     <p className={cn(pStyle, 'mt-3')}>
                       RiskRule helps traders maintain a structured view of their trading activity through its{' '}
@@ -830,7 +879,7 @@ export default function BlogPostPage() {
                     </p>
                   </div>
 
-                  <div className="rounded-2xl border border-primary/10 bg-surface p-5 shadow-xs sm:p-6">
+                  <div className="rounded-2xl border border-primary/[0.08] bg-white p-5 shadow-xs sm:p-6">
                     <h3 className={h3Style}>2. Trading Analytics and Expectancy Insights</h3>
                     <p className={cn(pStyle, 'mt-3')}>
                       Profit alone does not explain whether a trading strategy is performing consistently.
@@ -845,7 +894,7 @@ export default function BlogPostPage() {
                     </p>
                   </div>
 
-                  <div className="rounded-2xl border border-primary/10 bg-surface p-5 shadow-xs sm:p-6">
+                  <div className="rounded-2xl border border-primary/[0.08] bg-white p-5 shadow-xs sm:p-6">
                     <h3 className={h3Style}>3. AI-Powered Behavioural Coaching</h3>
                     <p className={cn(pStyle, 'mt-3')}>
                       Emotional decisions can affect trading discipline, particularly after consecutive losses or
@@ -862,7 +911,7 @@ export default function BlogPostPage() {
                     </p>
                   </div>
 
-                  <div className="rounded-2xl border border-primary/10 bg-surface p-5 shadow-xs sm:p-6">
+                  <div className="rounded-2xl border border-primary/[0.08] bg-white p-5 shadow-xs sm:p-6">
                     <h3 className={h3Style}>4. Configurable Trading Rules and Discipline Controls</h3>
                     <p className={cn(pStyle, 'mt-3')}>
                       One important part of risk management is deciding in advance when to stop trading.
@@ -875,8 +924,8 @@ export default function BlogPostPage() {
                       For example, consider a trader who configures a rule around three consecutive losing trades:
                     </p>
 
-                    {/* Vertical Rule-Enforcement Timeline */}
-                    <div className="my-5 rounded-2xl border border-primary/[0.08] bg-canvas/75 p-5 sm:p-6">
+                    {/* Clean Vertical Rule-Enforcement Timeline */}
+                    <div className="my-5 rounded-2xl border border-primary/[0.08] bg-gradient-to-br from-[#F9FCFA] to-[#F1FAF5] p-5 sm:p-6">
                       <ul className="relative space-y-4">
                         <span
                           aria-hidden="true"
@@ -910,7 +959,7 @@ export default function BlogPostPage() {
                     </p>
                   </div>
 
-                  <div className="rounded-2xl border border-primary/10 bg-surface p-5 shadow-xs sm:p-6">
+                  <div className="rounded-2xl border border-primary/[0.08] bg-white p-5 shadow-xs sm:p-6">
                     <h3 className={h3Style}>5. A More Structured Approach to Trading Decisions</h3>
                     <p className={cn(pStyle, 'mt-3')}>
                       RiskRule brings journaling, performance analysis, AI-based behavioural insights and risk
@@ -953,9 +1002,9 @@ export default function BlogPostPage() {
                   >
                     Swipe to view table <ArrowRight size={12} />
                   </p>
-                  <div className="overflow-x-auto rounded-2xl border border-primary/10 bg-surface shadow-card">
+                  <div className="overflow-x-auto rounded-2xl border border-primary/10 bg-white shadow-card">
                     <table className="w-full min-w-[600px] border-collapse text-left text-[15px] leading-6">
-                      <thead className="bg-[#0B1C18] text-white">
+                      <thead className="bg-[#081920] text-white">
                         <tr>
                           <th scope="col" className="w-[26%] px-5 py-4 text-[13.5px] font-semibold tracking-wide">
                             Feature
@@ -976,7 +1025,7 @@ export default function BlogPostPage() {
                           <tr key={feature} className="even:bg-surface-1/25">
                             <td className="px-5 py-4 font-semibold text-primary">{feature}</td>
                             <td className="px-5 py-4 text-secondary">{spreadsheet}</td>
-                            <td className="bg-[var(--brand-green)]/[0.045] px-5 py-4 font-medium text-primary/90">
+                            <td className="bg-[var(--brand-green)]/[0.05] px-5 py-4 font-medium text-primary/90">
                               {software}
                             </td>
                           </tr>
@@ -1003,7 +1052,7 @@ export default function BlogPostPage() {
                   <button
                     type="button"
                     onClick={toggleAllFaqs}
-                    className="rounded-full border border-primary/15 bg-surface px-4 py-1.5 text-[13px] font-medium text-secondary transition-colors hover:border-primary/30 hover:text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    className="rounded-full border border-primary/15 bg-white px-4 py-1.5 text-[13px] font-medium text-secondary shadow-xs transition-colors hover:border-primary/30 hover:text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
                     {allFaqsExpanded ? 'Collapse all' : 'Expand all'}
                   </button>
@@ -1017,9 +1066,9 @@ export default function BlogPostPage() {
                       <div
                         key={item.question}
                         className={cn(
-                          'rounded-2xl border bg-surface transition-[border-color,background-color,box-shadow] duration-200',
+                          'rounded-2xl border bg-white transition-[border-color,background-color,box-shadow] duration-200',
                           isOpen
-                            ? 'border-[var(--brand-green)]/40 bg-[var(--brand-green)]/[0.025] shadow-card'
+                            ? 'border-[#22C55E]/40 bg-[#F9FDFA] shadow-card'
                             : 'border-primary/10 shadow-xs hover:border-primary/20',
                         )}
                       >
@@ -1029,7 +1078,7 @@ export default function BlogPostPage() {
                             onClick={() => toggleFaq(idx)}
                             aria-expanded={isOpen}
                             aria-controls={answerId}
-                            className="flex min-h-14 w-full items-center justify-between gap-4 px-5 py-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-2xl sm:px-6 sm:py-5"
+                            className="flex min-h-14 w-full items-center justify-between gap-4 rounded-2xl px-5 py-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent sm:px-6 sm:py-5"
                           >
                             <span className="flex items-start gap-3.5">
                               <span
@@ -1037,7 +1086,7 @@ export default function BlogPostPage() {
                                 className={cn(
                                   'mt-0.5 inline-flex h-6 min-w-7 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-semibold',
                                   isOpen
-                                    ? 'bg-[var(--brand-green)]/15 text-accent'
+                                    ? 'bg-[#E6F9EE] text-[#047857]'
                                     : 'bg-surface-1 text-tertiary',
                                 )}
                               >
@@ -1077,9 +1126,9 @@ export default function BlogPostPage() {
                 </div>
               </section>
 
-              {/* Closing Section + Flagship CTA */}
+              {/* Closing Section + Flagship Dark #081920 CTA Card */}
               <section id="build-better-habits" className={cn(sectionDividerStyle, 'space-y-5')}>
-                <h2 className="font-display text-[26px] font-bold leading-[1.16] tracking-[-0.025em] text-primary sm:text-[32px]">
+                <h2 className="font-display text-[26px] font-bold leading-[1.16] tracking-[-0.025em] text-primary sm:text-[31px]">
                   Build Better Trading Habits with RiskRule
                 </h2>
                 <p className={pStyle}>
@@ -1102,29 +1151,16 @@ export default function BlogPostPage() {
                   and take a more structured approach to trading discipline.
                 </p>
 
-                {/* Flagship Dark Emerald CTA Card */}
-                <div className="relative mt-8 overflow-hidden rounded-3xl border border-[#1E3A32] bg-[#0B1C18] p-7 text-white shadow-[0_28px_65px_-20px_rgba(11,28,24,0.48)] sm:p-10">
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#4ADE80]/55 to-transparent"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-[#22C55E]/15 blur-[80px]"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 opacity-[0.1]"
-                    style={{
-                      backgroundImage:
-                        'linear-gradient(to right, rgba(255,255,255,0.22) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.22) 1px, transparent 1px)',
-                      backgroundSize: '36px 36px',
-                      maskImage: 'radial-gradient(ellipse 80% 70% at 85% 15%, black, transparent)',
-                    }}
-                  />
+                {/* Dark-Emerald Aurora CTA Card matching BlogIndexPage */}
+                <div className="relative mt-8 overflow-hidden rounded-[28px] border border-[#173634] bg-[#081920] p-7 text-white shadow-[0_28px_65px_-22px_rgba(8,25,32,0.55)] sm:p-10">
+                  <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+                    <div className="absolute -bottom-24 right-[6%] h-[18rem] w-[26rem] rounded-full bg-[#22C55E]/[0.22] blur-[90px]" />
+                    <div className="absolute -top-16 right-[-8%] h-[14rem] w-[16rem] rounded-full bg-[#0E9F6E]/[0.18] blur-[70px]" />
+                    <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#4ADE80]/45 to-transparent" />
+                  </div>
 
                   <div className="relative">
-                    <p className="font-mono text-[11px] font-medium uppercase tracking-[0.09em] text-[#86EFAC]">
+                    <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-[#86EFAC]">
                       Start Free with RiskRule
                     </p>
                     <p className="mt-3 max-w-xl font-display text-[24px] font-bold leading-tight tracking-[-0.025em] text-white sm:text-[30px]">
@@ -1135,7 +1171,10 @@ export default function BlogPostPage() {
                         Start your free journal
                         <ArrowRight size={16} aria-hidden="true" />
                       </Link>
-                      <Link to="/features" className={cn(btnOnInk, 'h-11 rounded-full px-6')}>
+                      <Link
+                        to="/features"
+                        className="inline-flex h-11 items-center justify-center rounded-full border border-white/25 bg-white/[0.04] px-6 text-[15px] font-semibold text-white transition-colors hover:border-white/40 hover:bg-white/10 outline-none focus-visible:ring-2 focus-visible:ring-[#4ADE80]"
+                      >
                         Explore features
                       </Link>
                     </div>
@@ -1166,12 +1205,30 @@ export default function BlogPostPage() {
             <aside className="hidden space-y-5 lg:sticky lg:top-24 lg:block" aria-label="Article navigation">
               <nav
                 aria-label="On this page"
-                className="rounded-2xl border border-primary/10 bg-surface p-5 shadow-card"
+                className="rounded-2xl border border-primary/10 bg-white p-5 shadow-card"
               >
-                <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.09em] text-tertiary">
-                  On this page
-                </p>
-                <ul className="mt-3.5 space-y-1 border-l border-primary/10 text-[13.5px] leading-5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-mono text-[11px] font-bold uppercase tracking-[0.09em] text-tertiary">
+                    On this page
+                  </p>
+                  <span
+                    aria-hidden="true"
+                    className="font-mono text-[11px] font-semibold text-[#047857]"
+                  >
+                    {roundedProgress}% read
+                  </span>
+                </div>
+                <div
+                  aria-hidden="true"
+                  className="mt-2.5 h-1 overflow-hidden rounded-full bg-primary/[0.07]"
+                >
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#0E9F6E] to-[#22C55E] transition-[width] duration-75 motion-reduce:transition-none"
+                    style={{ width: `${readingProgress}%` }}
+                  />
+                </div>
+
+                <ul className="mt-4 space-y-1 border-l border-primary/10 text-[13.5px] leading-5">
                   {tocItems.map(item => {
                     const isActive = activeSection === item.id;
                     return (
@@ -1181,7 +1238,7 @@ export default function BlogPostPage() {
                           className={cn(
                             '-ml-px block border-l-2 py-1 pl-3.5 transition-colors',
                             isActive
-                              ? 'border-[var(--brand-green)] font-semibold text-accent'
+                              ? 'border-[var(--brand-green)] font-semibold text-[#047857]'
                               : 'border-transparent text-secondary hover:border-primary/25 hover:text-primary',
                           )}
                         >
@@ -1192,48 +1249,65 @@ export default function BlogPostPage() {
                   })}
                 </ul>
 
-                <div className="mt-4 border-t border-primary/[0.08] pt-3.5">
+                <div className="mt-4 grid grid-cols-2 gap-2 border-t border-primary/[0.08] pt-3.5">
                   <button
                     type="button"
                     onClick={handleCopyLink}
-                    className="flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-primary/10 bg-canvas/70 px-3 text-[13px] font-medium text-secondary transition-colors hover:border-primary/25 hover:text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-primary/10 bg-canvas/70 px-2.5 text-[12.5px] font-medium text-secondary transition-colors hover:border-primary/25 hover:text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
                     {copiedLink ? (
                       <>
-                        <Check size={14} className="text-[var(--brand-green)]" aria-hidden="true" />
-                        Link copied!
+                        <Check size={13} className="text-[var(--brand-green)]" aria-hidden="true" />
+                        Copied!
                       </>
                     ) : (
                       <>
-                        <Link2 size={14} aria-hidden="true" />
-                        Copy article link
+                        <Link2 size={13} aria-hidden="true" />
+                        Copy link
                       </>
                     )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={scrollToTop}
+                    className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-primary/10 bg-canvas/70 px-2.5 text-[12.5px] font-medium text-secondary transition-colors hover:border-primary/25 hover:text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <ArrowUp size={13} aria-hidden="true" />
+                    Top
                   </button>
                 </div>
               </nav>
 
-              <div className="relative overflow-hidden rounded-2xl border border-[#1E3A32] bg-[#0B1C18] p-5 text-white shadow-card">
+              <div className="relative overflow-hidden rounded-2xl border border-[#173634] bg-[#081920] p-5 text-white shadow-card">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-10 -right-10 h-32 w-32 rounded-full bg-[#22C55E]/20 blur-2xl"
+                />
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#4ADE80]/55 to-transparent"
                 />
-                <p className="font-mono text-[10.5px] font-medium uppercase tracking-[0.09em] text-[#86EFAC]">
-                  RiskRule Workspace
-                </p>
-                <p className="mt-2 font-display text-[17.5px] font-semibold leading-snug text-white">
-                  Build stronger trading discipline
-                </p>
-                <p className="mt-2 text-[13.5px] leading-5 text-emerald-50/75">
-                  Track trades, review patterns, and configure rules in one workspace.
-                </p>
-                <div className="mt-4 flex flex-col gap-2">
-                  <Link to="/signup" className={cn(btnPrimary, 'h-10 w-full rounded-full text-[14px]')}>
-                    Start free
-                  </Link>
-                  <Link to="/pricing" className={cn(btnOnInk, 'h-10 w-full rounded-full text-[14px]')}>
-                    See pricing
-                  </Link>
+                <div className="relative">
+                  <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.09em] text-[#86EFAC]">
+                    RiskRule Workspace
+                  </p>
+                  <p className="mt-2 font-display text-[17.5px] font-semibold leading-snug text-white">
+                    Build stronger trading discipline
+                  </p>
+                  <p className="mt-2 text-[13.5px] leading-5 text-slate-300">
+                    Track trades, review patterns, and configure rules in one workspace.
+                  </p>
+                  <div className="mt-4 flex flex-col gap-2">
+                    <Link to="/signup" className={cn(btnPrimary, 'h-10 w-full rounded-full text-[14px]')}>
+                      Start free
+                    </Link>
+                    <Link
+                      to="/pricing"
+                      className="inline-flex h-10 w-full items-center justify-center rounded-full border border-white/25 bg-white/[0.04] text-[14px] font-semibold text-white transition-colors hover:border-white/40 hover:bg-white/10 outline-none focus-visible:ring-2 focus-visible:ring-[#4ADE80]"
+                    >
+                      See pricing
+                    </Link>
+                  </div>
                 </div>
               </div>
             </aside>
