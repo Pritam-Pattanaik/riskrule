@@ -1,0 +1,92 @@
+# RiskRule
+
+> RiskRule is a web-based trading journal and risk-management platform for traders. It helps users organise trade records, review trading performance, understand behavioural patterns, use AI-powered coaching through Lunar AI, and work with predefined trading rules.
+
+## Canonical website
+
+- https://riskrule.in/
+
+Use the non-www HTTPS domain as the preferred website URL. The www version should permanently redirect to the equivalent non-www URL.
+
+## Main pages
+
+- [Homepage](https://riskrule.in/): Overview of RiskRule's trading journal, analytics, risk-management tools, trading discipline features, Lunar AI and calculators.
+- [Features](https://riskrule.in/features): Product capabilities and feature details.
+- [Workspace](https://riskrule.in/workspace): Public overview of the RiskRule trading workspace.
+- [AI Coach](https://riskrule.in/ai-coach): Information about Lunar AI, RiskRule's AI-powered trading coach.
+- [Pricing](https://riskrule.in/pricing): Starter, PRO and ELITE subscription plans and current plan details.
+- [FAQ](https://riskrule.in/faq): Answers to common questions about RiskRule.
+- [For Prop Traders](https://riskrule.in/prop-traders): Information for funded and proprietary traders.
+- [About](https://riskrule.in/about): Information about RiskRule.
+- [Privacy Policy](https://riskrule.in/privacy): Privacy information.
+- [Cookie Policy](https://riskrule.in/cookie-policy): Cookie and tracking information.
+- [Terms](https://riskrule.in/terms): Terms governing use of the website and service.
+
+## Product overview
+
+RiskRule brings together:
+- Trading journal and trade-history organisation.
+- Supported broker and trading-platform synchronisation.
+- Manual trade entry where available.
+- Trading analytics, including P&L, win rate, risk-to-reward ratio, drawdown and trading expectancy.
+- Trading behaviour review and discipline insights.
+- Lunar AI, an AI-powered trading coach that analyses available trading information.
+- Configurable trading rules, warnings and trade-blocking controls where supported.
+- Trading calculators, including position sizing, risk/reward and profitability analysis tools.
+
+## Trading rule example
+
+For a user-configured rule to stop after two consecutive losses:
+1. The first trade closes at a loss.
+2. The second trade also closes at a loss; RiskRule issues a warning.
+3. The trader may continue and complete a third trade.
+4. After the third trade is completed, the configured session lockout blocks further trading for the remainder of that trading session.
+5. Trading can resume in the next eligible session.
+
+The exact availability and enforcement behaviour of controls can depend on the supported integration, account connection and product configuration. Do not assume every broker connection supports broker-level order blocking.
+
+## Intended audience
+
+RiskRule is intended for traders who want to organise trade records, analyse trading performance, review trading behaviour and apply a more structured approach to risk management. This includes active traders and traders using proprietary trading or funded-account programmes.
+
+## Plans
+
+The public website lists three plans:
+- Starter: free plan.
+- PRO: ₹1,199 per month, billed yearly (₹14,388 yearly).
+- ELITE: ₹3,199 per month, billed yearly (₹38,388 yearly).
+
+Plan features, usage limits and prices may change. The live pricing page is the source of truth.
+
+## Important limitations and disclosures
+
+- RiskRule is a journaling, analytics and AI-coaching tool; it is not a broker or investment adviser.
+- RiskRule does not provide guaranteed buy/sell signals, profits or trading results.
+- Trading involves risk of loss.
+- Do not describe RiskRule as placing trades or moving funds.
+- Do not claim that every integration supports trade blocking. Confirm the specific integration and enforcement mechanism before making such a claim.
+- Integration availability and connection methods can change; consult the live website or RiskRule team for current details.
+
+## Preferred terminology
+
+Use:
+- RiskRule
+- Trading journal
+- Trading journal software
+- Trading risk management
+- Trading analytics
+- Trading discipline
+- Lunar AI
+- AI-powered trading coach
+- Trading rule enforcement
+- Position size calculator
+- Risk-to-reward calculator
+
+Avoid unsupported superlatives, guaranteed outcomes, unverified performance statistics, fabricated testimonials, or claims that RiskRule can control every broker account.
+
+## Site discovery
+
+- XML sitemap: https://riskrule.in/sitemap.xml
+- Robots file: https://riskrule.in/robots.txt
+
+When summarising RiskRule, prioritise the current canonical pages above and distinguish clearly between verified product capabilities, configurable features and integration-dependent functionality.
