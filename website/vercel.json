@@ -66,6 +66,22 @@
       "destination": "/index.html"
     },
     {
+      "source": "/blog",
+      "destination": "/blog/index.html"
+    },
+    {
+      "source": "/blog/",
+      "destination": "/blog/index.html"
+    },
+    {
+      "source": "/blog/:slug(what-is-a-trading-journal)",
+      "destination": "/blog/:slug/index.html"
+    },
+    {
+      "source": "/blog/:slug(what-is-a-trading-journal)/",
+      "destination": "/blog/:slug/index.html"
+    },
+    {
       "source": "/:page(workspace|features|ai-coach|prop-traders|pricing|faq|changelog|about|privacy|terms|cookie-policy)",
       "destination": "/:page.html"
     },

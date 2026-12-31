@@ -45,6 +45,8 @@ const AICoachMarketing = React.lazy(() => import('./pages/marketing/AICoachPage'
 const PropTradersPage = React.lazy(() => import('./pages/marketing/PropTradersPage'));
 const FAQPage = React.lazy(() => import('./pages/marketing/FAQPage'));
 const ChangelogPage = React.lazy(() => import('./pages/marketing/ChangelogPage'));
+const BlogIndexPage = React.lazy(() => import('./pages/marketing/BlogIndexPage'));
+const BlogPostPage = React.lazy(() => import('./pages/marketing/BlogPostPage'));
 const About = React.lazy(() => import('./pages/marketing/About'));
 const Pricing = React.lazy(() => import('./pages/marketing/Pricing'));
 const Privacy = React.lazy(() => import('./pages/marketing/Privacy'));
@@ -131,6 +133,8 @@ export default function App() {
           <Route path="/prop-traders" element={<PropTradersPage />} />
           <Route path="/pricing" element={<Pricing />} />
           <Route path="/faq" element={<FAQPage />} />
+          <Route path="/blog" element={<BlogIndexPage />} />
+          <Route path="/blog/:slug" element={<BlogPostPage />} />
           <Route path="/changelog" element={<ChangelogPage />} />
           <Route path="/about" element={<About />} />
           <Route path="/privacy" element={<Privacy />} />

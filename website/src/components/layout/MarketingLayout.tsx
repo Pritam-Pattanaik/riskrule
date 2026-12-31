@@ -19,6 +19,7 @@ const navLinks = [
   { name: 'Calculator', path: '/#calculator' },
   { name: 'AI coach', path: '/ai-coach' },
   { name: 'Pricing', path: '/pricing' },
+  { name: 'Blog', path: '/blog' },
   { name: 'FAQ', path: '/faq' },
 ];
 
@@ -40,6 +41,7 @@ const footerColumns = [
       { name: 'Register an institute', to: '/org/signup' },
       { name: 'Position size calculator', to: '/#calculator' },
       { name: 'Risk and reward calculator', to: '/#risk-reward-calculator' },
+      { name: 'Blog', to: '/blog' },
       { name: 'FAQ', to: '/faq' },
       { name: 'Changelog', to: '/changelog' },
     ],

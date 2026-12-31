@@ -14,7 +14,7 @@ export function RouteMetadata() {
     for (const [key, value] of Object.entries(meta)) {
       if (!value) continue;
       const tag = document.createElement('meta');
-      tag.setAttribute(key.startsWith('og:') ? 'property' : 'name', key);
+      tag.setAttribute(key.startsWith('og:') || key.startsWith('article:') ? 'property' : 'name', key);
       tag.content = value;
       tags.append(tag);
     }

@@ -19,7 +19,7 @@ export function renderMetadata(path: string) {
       <title>{title}</title>
       {canonical && <link data-page-metadata rel="canonical" href={canonical} />}
       {Object.entries(meta).map(([key, content]) => content && (
-        <meta key={key} data-page-metadata {...(key.startsWith('og:') ? { property: key } : { name: key })} content={content} />
+        <meta key={key} data-page-metadata {...(key.startsWith('og:') || key.startsWith('article:') ? { property: key } : { name: key })} content={content} />
       ))}
       {schemas.map((schema, index) => (
         <script

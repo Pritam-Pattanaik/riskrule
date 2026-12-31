@@ -1,4 +1,4 @@
-import { access, copyFile, readFile, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { generateSW } from 'workbox-build';
@@ -22,9 +22,15 @@ const renderedHtmlFiles = ['spa.html'];
 await writeFile(new URL('spa.html', dist), withMetadata('/app'));
 
 for (const path of publicPaths) {
-  const file = path === '/' ? 'index.html' : `${path.slice(1)}.html`;
+  const file =
+    path === '/'
+      ? 'index.html'
+      : path === '/blog' || path.startsWith('/blog/')
+        ? `${path.slice(1)}/index.html`
+        : `${path.slice(1)}.html`;
   const app = await renderPage(path);
   const html = withMetadata(path).replace(rootSlot, () => `<div id="root" data-prerender-path="${path}">${app}</div>`);
+  await mkdir(new URL('.', new URL(file, dist)), { recursive: true });
   await writeFile(new URL(file, dist), html);
   renderedHtmlFiles.push(file);
 }
@@ -94,7 +100,7 @@ const { count, size, warnings } = await generateSW({
       urlPattern: ({ request, url }) =>
         request.mode === 'navigate' &&
         url.origin === self.location.origin &&
-        /^\/(?:|workspace|features|ai-coach|prop-traders|pricing|faq|changelog|about|privacy|cookie-policy|terms)$/.test(url.pathname),
+        /^\/(?:|workspace|features|ai-coach|prop-traders|pricing|faq|blog(?:\/[^/]+)?\/?|changelog|about|privacy|cookie-policy|terms)$/.test(url.pathname),
       handler: 'NetworkFirst',
       options: {
         cacheName: 'riskrule-public-pages',

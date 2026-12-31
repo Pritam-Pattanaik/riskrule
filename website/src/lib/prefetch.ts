@@ -27,6 +27,12 @@ function loadPageChunk(cleanPath: string): boolean {
     case '/faq':
       void import('../pages/marketing/FAQPage');
       return true;
+    case '/blog':
+      void import('../pages/marketing/BlogIndexPage');
+      return true;
+    case '/blog/what-is-a-trading-journal':
+      void import('../pages/marketing/BlogPostPage');
+      return true;
     case '/login':
     case '/signin':
       void import('../pages/auth/Login');
@@ -141,6 +147,10 @@ function loadPageChunk(cleanPath: string): boolean {
       void import('../pages/admin/AdminOrganizations');
       return true;
     default:
+      if (cleanPath.startsWith('/blog/')) {
+        void import('../pages/marketing/BlogPostPage');
+        return true;
+      }
       if (cleanPath.startsWith('/app/org')) {
         void import('../components/layout/OrgLayout');
         return true;
